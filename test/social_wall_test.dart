@@ -229,6 +229,61 @@ void main() {
   );
 
   testWidgets(
+    'developer can search all member walls and confirm removal of a reply',
+    (t) async {
+      final store = WallStore();
+      var removed = false;
+      store.before = (request, data) async {
+        switch (request.url.pathSegments.last) {
+          case 'bootstrap':
+            expect(data['wall_controls'], 'true');
+            return store.response({
+              'profile': store.owner,
+              'categories': social.categories,
+              'can_moderate_wall': true,
+            });
+          case 'wall_review':
+            return store.response({
+              'items': [
+                if (!removed && data['query'] == '@member')
+                  {
+                    'id': 'reply-id',
+                    'kind': 'reply',
+                    'wall_owner': 'member',
+                    'author': 'writer',
+                    'body': 'Wall spam',
+                    'created_at': '2026-12-01T08:21:00Z',
+                  },
+              ],
+            });
+          case 'remove_wall_content':
+            expect(data, {
+              'id': 'reply-id',
+              'kind': 'reply',
+              'confirmed': true,
+            });
+            removed = true;
+            return store.response({'ok': true});
+        }
+        return null;
+      };
+      await social.mount(t, SocialScreen(client: store.client));
+      await actions.tap(t, find.byTooltip('Social settings'));
+      await actions.tap(t, find.text('Review member walls'));
+      await t.enterText(find.byType(TextField).last, '@member');
+      await actions.tap(t, find.byTooltip('Search'));
+      expect(find.text('Wall spam'), findsOneWidget);
+      await actions.tap(t, find.text('Remove reply'));
+      expect(removed, false);
+      await actions.tap(t, find.text('Remove').last);
+      expect(removed, true);
+      expect(find.text('Wall spam'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+      store.revision.dispose();
+    },
+  );
+
+  testWidgets(
     'Wall opens on Following and keeps Explore and My wall distinct',
     (t) async {
       final s = WallStore();

@@ -2879,11 +2879,14 @@ class SocialManagementScreen extends StatefulWidget {
 }
 
 class _SocialManagementScreenState extends State<SocialManagementScreen> {
+  final _search = TextEditingController();
+  String _query = '';
   List<SocialMap> _items = [];
   bool _loading = false, _more = false;
   String? _error;
   int _offset = 0, _generation = 0;
   bool get _reports => widget.action == 'reports';
+  bool get _wallReview => widget.action == 'wall_review';
   @override
   void initState() {
     super.initState();
@@ -2904,6 +2907,7 @@ class _SocialManagementScreenState extends State<SocialManagementScreen> {
   @override
   void dispose() {
     widget.client.removeListener(_access);
+    _search.dispose();
     super.dispose();
   }
 
@@ -2911,7 +2915,15 @@ class _SocialManagementScreenState extends State<SocialManagementScreen> {
     final g = ++_generation, offset = next ? _offset + 40 : 0;
     setState(() => _loading = true);
     try {
-      final r = await widget.client.get(widget.action, {'offset': offset});
+      final r = await widget.client.get(widget.action, {
+        if (!_wallReview) 'offset': offset,
+        if (_wallReview && _query.isNotEmpty) 'query': _query,
+        if (_wallReview && next && _items.isNotEmpty) ...{
+          'before_time': _items.last['created_at'],
+          'before_kind': _items.last['kind'],
+          'before_id': _items.last['id'],
+        },
+      });
       if (mounted && g == _generation && widget.client.available) {
         final list = socialItems(r['items']);
         setState(() {
@@ -2937,20 +2949,66 @@ class _SocialManagementScreenState extends State<SocialManagementScreen> {
     }
   }
 
+  void _searchWalls() {
+    _query = _search.text.trim();
+    setState(() {
+      _items = [];
+      _more = false;
+    });
+    unawaited(_load());
+  }
+
+  Widget _wallItem(SocialMap item) {
+    final reply = item['kind'] == 'reply';
+    final body = '${item['body'] ?? ''}';
+    final title = '${item['title'] ?? ''}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          reply
+              ? '@${item['author']} replied on @${item['wall_owner']}’s wall'
+              : '@${item['author']} posted',
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        Text(socialTime(item['created_at'])),
+        if (title.isNotEmpty) Text(title),
+        SelectableText(body.isEmpty && reply ? 'Voice reply' : body),
+        TextButton(
+          onPressed: _loading ? null : () => _act(item, 'remove-wall'),
+          child: Text(reply ? 'Remove reply' : 'Remove post'),
+        ),
+      ],
+    );
+  }
+
   Future<void> _act(SocialMap item, String decision) async {
+    final removeWall = decision == 'remove-wall';
+    final label = item['kind'] == 'reply' ? 'reply' : 'post';
     if (!await socialConfirm(
       context,
-      _reports ? 'Confirm moderation action?' : 'Unblock this member?',
-      _reports ? 'Apply “$decision” and resolve this report?' : 'Unblocking does not restore your connection. A new follow request must be accepted.',
-      action: _reports ? 'Apply' : 'Unblock',
+      removeWall
+          ? 'Remove this wall $label?'
+          : (_reports ? 'Confirm moderation action?' : 'Unblock this member?'),
+      removeWall
+          ? 'This $label will be removed from @${item['wall_owner']}’s wall.'
+          : (_reports
+                ? 'Apply “$decision” and resolve this report?'
+                : 'Unblocking does not restore your connection. A new follow request must be accepted.'),
+      action: removeWall ? 'Remove' : (_reports ? 'Apply' : 'Unblock'),
     )) {
       return;
     }
+    if (!mounted || !widget.client.available) return;
     setState(() => _loading = true);
     try {
       await widget.client.post(
-        _reports ? 'moderate' : 'unblock',
-        _reports
+        removeWall
+            ? 'remove_wall_content'
+            : (_reports ? 'moderate' : 'unblock'),
+        removeWall
+            ? {'id': item['id'], 'kind': item['kind'], 'confirmed': true}
+            : _reports
             ? {'id': item['id'], 'decision': decision}
             : {'peer': item['id']},
       );
@@ -2972,7 +3030,11 @@ class _SocialManagementScreenState extends State<SocialManagementScreen> {
   @override
   Widget build(BuildContext context) => SocialScaffold(
     appBar: AppBar(
-      title: Text(_reports ? 'Moderation reports' : 'Blocked members'),
+      title: Text(
+        _wallReview
+            ? 'Review member walls'
+            : (_reports ? 'Moderation reports' : 'Blocked members'),
+      ),
     ),
     body: Center(
       child: ConstrainedBox(
@@ -2987,7 +3049,28 @@ class _SocialManagementScreenState extends State<SocialManagementScreen> {
                   'Review reported content in context. These snapshots were submitted by members; private conversations are not generally accessible here.',
                 ),
               ),
-            if (_items.isEmpty && !_loading && _error == null)
+            if (_wallReview)
+              TextField(
+                controller: _search,
+                maxLength: 120,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => _searchWalls(),
+                decoration: InputDecoration(
+                  labelText: 'Search by member or wall text',
+                  counterText: '',
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.search),
+                    tooltip: 'Search',
+                    onPressed: _searchWalls,
+                  ),
+                ),
+              ),
+            if (_wallReview && _items.isEmpty && !_loading && _error == null)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('No matching wall posts or replies.'),
+              ),
+            if (!_wallReview && _items.isEmpty && !_loading && _error == null)
               SocialEmpty(
                 icon: _reports
                     ? Icons.verified_user_outlined
@@ -3001,7 +3084,9 @@ class _SocialManagementScreenState extends State<SocialManagementScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
                 child: SocialPanel(
-                  child: _reports
+                  child: _wallReview
+                      ? _wallItem(item)
+                      : _reports
                       ? Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

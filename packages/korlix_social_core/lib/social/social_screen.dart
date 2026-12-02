@@ -63,6 +63,7 @@ class _SocialScreenState extends State<SocialScreen>
       _online = false,
       _foreground = true,
       _moderator = false,
+      _wallModerator = false,
       _denied = false;
   int _tab = 4, _offset = 0, _generation = 0;
   List<int> get _tabOrder =>
@@ -356,12 +357,15 @@ class _SocialScreenState extends State<SocialScreen>
   Future<void> _initialize() async {
     setState(() => _loading = true);
     try {
-      final r = await client.get('bootstrap');
+      final r = await client.get('bootstrap', {
+        if (!widget.messengerMode) 'wall_controls': true,
+      });
       if (!mounted || _denied) return;
       setState(() {
         _profile = r['profile'] == null ? null : socialMap(r['profile']);
         _categories = socialItems(r['categories']);
         _moderator = r['moderator'] == true;
+        _wallModerator = r['can_moderate_wall'] == true;
         _initialized = true;
         _error = null;
       });
@@ -1466,6 +1470,11 @@ class _SocialScreenState extends State<SocialScreen>
                 const PopupMenuItem(
                   value: 'reports',
                   child: Text('Moderation reports'),
+                ),
+              if (!widget.messengerMode && _wallModerator)
+                const PopupMenuItem(
+                  value: 'wall_review',
+                  child: Text('Review member walls'),
                 ),
             ],
           ),

@@ -2,7 +2,7 @@ name: KORLIX Christmas and model upgrade
 on:
   workflow_dispatch:
   push:
-    branches: [upgrade/korlix-ai-mobile-20261119, tracking/first-subscription-mobile-20261123]
+    branches: [upgrade/korlix-ai-mobile-20261119, tracking/first-subscription-mobile-20261123, qa/korlix-holiday-release-20261202]
 permissions:
   contents: read
 concurrency:
@@ -53,7 +53,9 @@ jobs:
             test/korlix_christmas_theme_test.dart test/korlix_astra_quality_test.dart \
             test/korlix_theme_test.dart test/korlix_screen_skins_test.dart \
             test/korlix_appearance_studio_test.dart test/social_appearance_test.dart \
-            test/auth_welcome_test.dart test/signup_accessibility_release_test.dart \
+            test/auth_welcome_test.dart test/signup_accessibility_release_test.dart test/signup_eligibility_test.dart \
+            test/korlix_holiday_signin_test.dart test/korlix_hub_update_test.dart \
+            test/contacts_crm/spreadsheet_import_test.dart test/social_wall_test.dart \
             test/apple_billing_test.dart test/store_measurement_test.dart test/privacy/korlix_privacy_settings_test.dart test/live_convo/korlix_live_convo_agent_test.dart \
             test/support test/babyblend_reporting_test.dart test/image_to_video_reporting_test.dart
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
