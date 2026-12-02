@@ -756,7 +756,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
                     'phone': 'Phone contacts',
                     'email': 'Email contacts',
                     'facebook': 'Facebook export',
-                    'spreadsheet': 'Spreadsheet',
+                    'spreadsheet': 'Contact list',
                   }.entries)
                     ListTile(
                       dense: true,
@@ -1123,7 +1123,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
                       'phone': 'Phone',
                       'email': 'Email',
                       'facebook': 'Facebook',
-                      'spreadsheet': 'Spreadsheet',
+                      'spreadsheet': 'Contact list',
                     }, (v) => _source = v),
                     _choice('Sort', _sort, const {
                       'name': 'Name A–Z',

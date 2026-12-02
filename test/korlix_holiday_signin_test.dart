@@ -26,6 +26,7 @@ void main() {
       await t.pumpWidget(
         MaterialApp(
           home: app.AuthScreen(
+            showWelcome: true,
             seasonalDate: DateTime(2026, 12, 5),
             onSignedIn: (_) async {},
           ),

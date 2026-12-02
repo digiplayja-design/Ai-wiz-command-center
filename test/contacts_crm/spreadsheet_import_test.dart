@@ -309,7 +309,7 @@ void main() {
         return fixtures.result(preview());
       });
       await upload(tester);
-      await reveal(tester, 'Match spreadsheet columns');
+      await reveal(tester, 'Match contact columns');
       final category = find.byKey(const ValueKey('default-category-1'));
       await tester.ensureVisible(category);
       await tester.tap(category);

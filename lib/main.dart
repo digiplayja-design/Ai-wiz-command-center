@@ -1232,7 +1232,7 @@ class _AuthScreenState extends State<AuthScreen> {
   void initState() {
     super.initState();
     _message = widget.initialNotice;
-    _showWelcome = widget.showWelcome;
+    _showWelcome = widget.showWelcome && !_holidaySeason;
     _preferencesLoaded = _restoreLoginPreferences();
     if (!_showWelcome) KorlixOnboarding.instance.track('login_screen_viewed');
   }
@@ -1562,15 +1562,19 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
+  bool get _holidaySeason {
+    final month = (widget.seasonalDate ?? DateTime.now()).month;
+    return !kIsWeb && month == DateTime.december &&
+        (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isSignUp || _showWelcome || _confirmationEmail != null) {
       return Theme(data: kKorlixAccessibility.theme(korlixBuildTheme('pure_white')),
         child: Builder(builder: _buildAuth));
     }
-    final date = widget.seasonalDate ?? DateTime.now();
-    if (!kIsWeb && date.month == DateTime.december &&
-        (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS)) {
+    if (_holidaySeason) {
       return Theme(data: kKorlixAccessibility.theme(korlixBuildTheme('christmas_red')),
         child: Builder(builder: (context) => KorlixHolidaySignIn(child: _credentials(context, holiday: true))));
     }
@@ -1874,25 +1878,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 }),
               ),
             ],
-            if (signup)
-              ExpansionTile(
-                key: const Key('signup-plan-options'),
-                tilePadding: EdgeInsets.zero,
-                title: Text(
-                  _signupPlan == 'basic'
-                      ? 'Basic · Free'
-                      : 'Selected plan: ${_signupPlan.toUpperCase()}',
-                ),
-                subtitle: const Text('Compare plans or choose a trial'),
-                children: [
-                  KorlixSignupPlanPicker(
-                    value: _signupPlan,
-                    enabled: !busy,
-                    onChanged: (value) => setState(() => _signupPlan = value),
-                  ),
-                ],
-              ),
-            if (!holiday) ...[if (!signup) forgot, _loginPreferences(context)],
+            if (!holiday && !signup) ...[forgot, _loginPreferences(context)],
             if (_preferenceMessage != null)
               Text(
                 _preferenceMessage!,
@@ -1956,6 +1942,24 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
             ),
+            if (signup)
+              ExpansionTile(
+                key: const Key('signup-plan-options'),
+                tilePadding: EdgeInsets.zero,
+                title: Text(
+                  _signupPlan == 'basic'
+                      ? 'Basic · Free'
+                      : 'Selected plan: ${_signupPlan.toUpperCase()}',
+                ),
+                subtitle: const Text('Compare plans or choose a trial'),
+                children: [
+                  KorlixSignupPlanPicker(
+                    value: _signupPlan,
+                    enabled: !busy,
+                    onChanged: (value) => setState(() => _signupPlan = value),
+                  ),
+                ],
+              ),
             const SizedBox(height: 8),
             TextButton(
               onPressed: korlixSoundAction(
@@ -1968,6 +1972,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 textAlign: TextAlign.center,
               ),
             ),
+            if (signup) _loginPreferences(context),
             if (holiday) ...[
               if (!signup) forgot,
               _loginPreferences(context),
@@ -1975,7 +1980,7 @@ class _AuthScreenState extends State<AuthScreen> {
               if (widget.showWelcome)
                 TextButton(
                   onPressed: busy ? null : backToWelcome,
-                  child: const Text('Back to welcome'),
+                  child: const Text('About Korlix AI'),
                 ),
               const KorlixAgeNotice(),
             ],

@@ -543,7 +543,7 @@ class _ContactImportState extends State<ContactImport> {
             initiallyExpanded: sheet['needsMapping'] == true,
             tilePadding: EdgeInsets.zero,
             title: const Text(
-              'Match spreadsheet columns',
+              'Match contact columns',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
             subtitle: Text(
@@ -629,7 +629,7 @@ class _ContactImportState extends State<ContactImport> {
                 initialValue: _defaultCategory,
                 isExpanded: true,
                 decoration: const InputDecoration(
-                  labelText: 'Status when the spreadsheet leaves it blank',
+                  labelText: 'Status for blank entries',
                 ),
                 items: [
                   for (final category in contactCategories)
