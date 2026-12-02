@@ -1,3 +1,4 @@
+import { documentWorker } from "../document_text.mjs";
 import { inflateRawSync } from "node:zlib";
 import { zipDirectory } from "../archive_security.mjs";
 import { ContactError, fail, normalizeContact, SOURCES } from "./core.mjs";
@@ -120,7 +121,7 @@ export async function previewImport(body, { loadWorkbook } = {}) {
       .split(".")
       .pop()
       .toLowerCase();
-    if (ext === "xlsx") {
+    if (["xlsx","xlsm"].includes(ext)) {
       checkXlsxZip(b);
       const workbook = loadWorkbook
         ? await loadWorkbook(b)
@@ -132,6 +133,14 @@ export async function previewImport(body, { loadWorkbook } = {}) {
           })();
       const { values, sheets, worksheet } = workbookTable(workbook, body.worksheet);
       const parsed = spreadsheetRecords(values, body, { sheets, worksheet });
+      ({ rows, rowNumbers } = parsed);
+      spreadsheet = parsed.metadata;
+    } else if (['doc','docx','odt','xls','ods','pdf','txt','png','jpg','jpeg'].includes(ext)) {
+      let table;
+      try { table = await documentWorker(b, ext, { contactList:true, worksheet:body.worksheet }); }
+      catch (error) { fail(error.message, error.statusCode || 422); }
+      const { values, ...worksheet } = table;
+      const parsed = spreadsheetRecords(values, body, worksheet);
       ({ rows, rowNumbers } = parsed);
       spreadsheet = parsed.metadata;
     } else if (["csv", "tsv"].includes(ext)) {
@@ -147,12 +156,12 @@ export async function previewImport(body, { loadWorkbook } = {}) {
         if (e instanceof ContactError) throw e;
         fail("This JSON file could not be read.");
       }
-    } else fail("Choose CSV, Excel (.xlsx), vCard (.vcf) or contacts JSON.");
+    } else fail("Choose PDF, Word, Excel, OpenDocument, CSV, TSV, TXT, vCard, contacts JSON, PNG or JPEG.");
   }
   if (!rows.length && !spreadsheet) fail("No contacts were found in this file.");
   if (rows.length > MAX_ROWS) fail("Import up to 1,000 contacts at a time.");
-  const contacts = [],
-    errors = [];
+  const contacts = [], errors = [], candidates = [];
+  const merge = body.mode === 'merge' && body.source === 'spreadsheet';
   let duplicates = 0;
   const emails = new Set(),
     phones = new Set(),
@@ -168,6 +177,10 @@ export async function previewImport(body, { loadWorkbook } = {}) {
         { imported: true },
       );
       const nameKey = c.name.toLocaleLowerCase();
+      if (merge) {
+        candidates.push({ contact:c, row:rowNumbers[i] ?? i+1, keys:[c.email && `email:${c.email}`,c.phone_key && `phone:${c.phone_key}`,!c.email && !c.phone_key && `name:${nameKey}`].filter(Boolean) });
+        return;
+      }
       if (
         (c.email && emails.has(c.email)) ||
         (c.phone_key && phones.has(c.phone_key)) ||
@@ -184,5 +197,21 @@ export async function previewImport(body, { loadWorkbook } = {}) {
       errors.push({ row: rowNumbers[i] ?? i + 1, message: e.message });
     }
   });
+  if (merge) {
+    const firstByKey = new Map(), conflicting = new Set(), identical = new Set();
+    for (const candidate of candidates) {
+      for (const key of candidate.keys) {
+        const first = firstByKey.get(key);
+        if (!first) firstByKey.set(key,candidate);
+        else if (JSON.stringify(first.contact) === JSON.stringify(candidate.contact)) identical.add(candidate);
+        else conflicting.add(key);
+      }
+    }
+    for (const candidate of candidates) {
+      if (candidate.keys.some(key => conflicting.has(key))) errors.push({row:candidate.row,message:'Other rows share this contact detail but contain different information. Reconcile the rows and upload again.'});
+      else if (identical.has(candidate)) duplicates++;
+      else contacts.push(candidate.contact);
+    }
+  }
   return { contacts, errors, duplicates, total: rows.length, ...(spreadsheet ? { spreadsheet } : {}) };
 }

@@ -71,6 +71,7 @@ import { generateSchedulingAI } from './scheduling/ai.mjs';
 import { workforceVoiceInstructions, workforceVoiceSessionGuard } from './workforce/voice.mjs';
 import { registerWorkforce } from './workforce/routes.mjs'; // K138_WORKFORCE
 import {createCrmEmails,registerCrmEmailPublicRoutes} from './contacts_crm/emails.mjs';
+import { hubMinimumBuild } from './hub_update_policy.mjs';
 import { registerContactsCrm } from './contacts_crm/routes.mjs'; // K137_ENTERPRISE_CONTACTS
 import { registerBookkeeping } from './bookkeeping/routes.mjs';
 import { registerReceiptWiz } from './receipt_wiz/routes.mjs';
@@ -3666,6 +3667,13 @@ app.get("/", (req, res) => {
   res.json({
     status: "Korlix AI backend is running",
   });
+});
+
+app.get('/api/hub/update-policy/:platform', (req, res) => {
+  const minimumBuild = hubMinimumBuild(req.params.platform);
+  res.set('Cache-Control','no-store');
+  if (minimumBuild === null) return res.sendStatus(404);
+  res.json({ minimumBuild });
 });
 
 app.get("/api/health", (req, res) => {

@@ -22,6 +22,14 @@ before(async () => {
  await db.exec(await readFile(new URL('./fixtures/social_native_push_sessions.sql',import.meta.url),'utf8'));
  const folder = new URL('../../supabase/migrations/', import.meta.url);
  for (const file of (await readdir(folder)).filter(f => /_korlix_social(?:_|\.)/.test(f)).sort()) await db.exec(await readFile(new URL(file, folder), 'utf8'));
+ await db.exec(`alter table auth.users add column email text,add column email_confirmed_at timestamptz;
+   create table user_profiles(id uuid primary key,is_disabled boolean default false);
+   create table korlix_developer_access(user_id uuid primary key,enabled boolean not null default false);
+   grant select on user_profiles,korlix_developer_access to service_role;`);
+ for (const u of users) await db.query('insert into user_profiles(id) values($1)',[u]);
+ await db.query("update auth.users set email='support@korlixdeveloper.com',email_confirmed_at=now() where id=$1",[users[0]]);
+ await db.query('insert into korlix_developer_access values($1,true),($2,true)',[users[0],users[1]]);
+ await db.exec(await readFile(new URL('20261202000200_wall_developer_moderation.sql',folder),'utf8'));
  const database = { rpc: async (name, p) => { try { return { data: await call(p.p_actor, p.p_action, p.p_data, name) }; } catch (e) { return { error: { code: e.code, message: e.message } }; } } };
  const app = express(); app.use(express.json()); registerSocial(app, { database, requireUser: async req => { if (!users.includes(req.headers.authorization)) throw Error(); return { id: req.headers.authorization, email_confirmed_at: '2026-01-01' }; }, logger: { info() {}, warn() {} } });
  server = app.listen(0); await new Promise(r => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}/api/social/`;
@@ -166,4 +174,24 @@ test('own member view preserves profile discoverability and online controls thro
  assert.equal(result.discoverable, false); assert.equal(result.show_online, true);
  const other = (await call(users[0], 'member', { peer: profiles[1].id })).profile;
  assert.equal(other.discoverable, undefined); assert.equal(other.show_online, undefined);
+});
+
+
+test('only the designated developer can remove wall posts and replies across members',async()=>{
+  const wall=await post(2), id=wall.id, replyId=randomUUID();
+  await call(users[3],'reply',{id,reply_id:replyId,body:'Spam reply'});
+  const forum=await call(users[2],'create_topic',{id:randomUUID(),category:'sports',title:'Discussion',body:'Forum content'});
+  const remove=(who,kind,id,status=200)=>api('remove_wall_content',{kind,id,confirmed:true,p_actor:users[0],developer:true},who,'POST',status);
+  assert.equal((await api('topic',{id,wall_controls:'true'},0)).topic.can_moderate_wall,true);
+  assert.equal((await api('topic',{id,wall_controls:'true'},1)).topic.can_moderate_wall,false);
+  assert.equal((await api('topic',{id:forum.id,wall_controls:'true'},0)).topic.can_moderate_wall,false);
+  await remove(1,'post',id,403);await remove(3,'reply',replyId,403);await remove(0,'post',forum.id,404);
+  await remove(0,'message',replyId,400);await api('remove_wall_content',{kind:'post',id},0,'POST',400);
+  await remove(0,'reply',replyId);await remove(0,'reply',replyId);
+  assert.equal((await call(users[2],'topic',{id})).items.length,0);
+  await remove(0,'post',id);await remove(0,'post',id);
+  assert(!(await call(users[2],'wall',{feed:'explore'})).items.some(item=>item.id===id));
+  assert.equal((await db.query('select count(*)::int n from korlix_social_wall_removals where actor_id=$1',[users[0]])).rows[0].n,2);
+  await db.query('update korlix_developer_access set wall_moderation=false where user_id=$1',[users[0]]);await remove(0,'post',id,403);
+  for(const role of ['anon','authenticated']) { await db.exec(`set role ${role}`);await assert.rejects(call(users[0],'remove_wall_content',{id,kind:'post',confirmed:true},'korlix_social_wall_staff_v1'),/permission denied/);await db.exec('reset role'); }
 });

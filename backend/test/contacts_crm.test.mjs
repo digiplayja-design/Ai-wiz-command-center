@@ -132,7 +132,7 @@ function harness({
     email: "sam@example.com",
     email_permission: "transactional",
   },
-  emailService,
+  emailService, contactList,
 } = {}) {
   const routes = [],
     calls = [];
@@ -140,6 +140,7 @@ function harness({
   for (const method of ["get", "post", "put", "delete"])
     app[method] = (path, fn) => routes.push({ method, path, fn });
   const store = {
+    contactList,
     enterprise: async (u) => {
       calls.push(["enterprise", u]);
       return enterprise;
@@ -324,4 +325,20 @@ test("store scopes reads and writes and rejects stale update versions", async ()
   await assert.rejects(store.update(uid, cid, { name: "a" }, 3), /changed/);
   assert(steps.some((s) => s[0] === "eq" && s[1] === "version" && s[2] === 3));
   assert(steps.some((s) => s[0] === "eq" && s[1] === "user_id"));
+});
+
+
+test('list preview and commit use the signed-in owner, flag cross-row identity conflicts, and keep legacy imports unchanged',async()=>{
+  let applied;
+  const h=harness({contactList:async(owner,contacts,apply)=>{
+    assert.equal(owner,uid);
+    if(apply){applied=contacts;return {imported:0,updated:1,duplicates:0};}
+    return contacts.map((_,index)=>({action:'update',id:index<2?'same':'other',version:4}));
+  }});
+  const file={mode:'merge',source:'spreadsheet',user_id:'other',contacts:[{name:'Email',email:'a@example.test'},{name:'Phone',phone:'2125550123'},{name:'Other',email:'c@example.test'}]};
+  const r=await h.invoke(h.by('post','/api/contacts/imports/preview'),file);assert.equal(r.statusCode,200);assert.equal(r.body.merge,true);
+  assert.deepEqual(r.body.contacts.map(c=>c._match.action),['conflict','conflict','update']);
+  const save=h.by('post','/api/contacts/imports');assert.equal((await h.invoke(save,{mode:'merge',confirmed:true,contacts:r.body.contacts})).statusCode,400);
+  const valid=await h.invoke(save,{mode:'merge',confirmed:true,contacts:[{...r.body.contacts[2],email_permission:'marketing'}]});
+  assert.equal(valid.body.updated,1);assert.equal(applied[0].email_permission,'none');assert.equal(applied[0]._match.version,4);
 });
