@@ -177,7 +177,7 @@ test('own member view preserves profile discoverability and online controls thro
 });
 
 
-test('only the designated developer can remove wall posts and replies across members',async()=>{
+test('only the designated developer can remove wall posts and replies across members',async t=>{
   const wall=await post(2), id=wall.id, replyId=randomUUID();
   await call(users[3],'reply',{id,reply_id:replyId,body:'Spam reply'});
   const forum=await call(users[2],'create_topic',{id:randomUUID(),category:'sports',title:'Discussion',body:'Forum content'});
@@ -192,6 +192,31 @@ test('only the designated developer can remove wall posts and replies across mem
   await remove(0,'post',id);await remove(0,'post',id);
   assert(!(await call(users[2],'wall',{feed:'explore'})).items.some(item=>item.id===id));
   assert.equal((await db.query('select count(*)::int n from korlix_social_wall_removals where actor_id=$1',[users[0]])).rows[0].n,2);
+  t.after(() => db.query('update korlix_developer_access set wall_moderation=true where user_id=$1',[users[0]]));
   await db.query('update korlix_developer_access set wall_moderation=false where user_id=$1',[users[0]]);await remove(0,'post',id,403);
   for(const role of ['anon','authenticated']) { await db.exec(`set role ${role}`);await assert.rejects(call(users[0],'remove_wall_content',{id,kind:'post',confirmed:true},'korlix_social_wall_staff_v1'),/permission denied/);await db.exec('reset role'); }
+});
+
+test('developer can find and remove wall posts and replies after a member blocks them', async () => {
+  const wall = await post(2, {body:'Test wall note'});
+  const replyId = randomUUID();
+  await call(users[3], 'reply', {id:wall.id, reply_id:replyId, body:'Reply for review'});
+  await call(users[2], 'create_topic', {id:randomUUID(), category:'sports', title:'Unrelated forum', body:'Forum-only text'});
+  await call(users[2], 'block', {peer:profiles[0].id});
+  await api('topic', {id:wall.id, wall_controls:'true'}, 0, 'GET', 404);
+  assert.equal((await api('bootstrap', {wall_controls:'true'})).can_moderate_wall, true);
+  assert.equal((await api('bootstrap', {wall_controls:'true'}, 1)).can_moderate_wall, false);
+  await api('wall_review', {}, 1, 'GET', 403);
+  const rows = (await api('wall_review')).items;
+  assert.deepEqual(new Set(rows.map(r => r.id)), new Set([wall.id,replyId]));
+  const cursor = rows[0];
+  const next = await api('wall_review', {before_time:cursor.created_at,before_kind:cursor.kind,before_id:cursor.id});
+  assert.deepEqual(next.items.map(r => r.id), [rows[1].id]);
+  assert.deepEqual((await api('wall_review', {query:'reply for review'})).items.map(r => r.id), [replyId]);
+  assert.equal((await api('wall_review', {query:'@'+profiles[2].handle})).items.length, 2);
+  assert.equal((await api('wall_review', {query:'Forum-only'})).items.length, 0);
+  await api('remove_wall_content', {kind:'reply',id:replyId,confirmed:true}, 0, 'POST');
+  assert.deepEqual((await api('wall_review')).items.map(r => r.id), [wall.id]);
+  await api('remove_wall_content', {kind:'post',id:wall.id,confirmed:true}, 0, 'POST');
+  assert.equal((await api('wall_review')).items.length, 0);
 });

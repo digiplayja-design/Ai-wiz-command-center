@@ -14,6 +14,10 @@ const authRoutes = new Set([
   "/api/auth/signup",
   "/api/auth/refresh",
 ]);
+const accountHelpRoutes = new Set([
+  "/api/auth/signout", "/api/auth/password-reset", "/api/account/delete-request",
+  "/api/report-output", "/api/report", "/api/reports/content",
+]);
 const legacyHubDevice = /^korlix_\d{12,14}_\d{1,10}$/;
 
 // This recognizes the device format shipped in the hub. Companion auth aliases
@@ -24,9 +28,12 @@ export function requireCurrentHubBuild(req, res, next, env = process.env) {
   const path = String(req.originalUrl || "")
     .split("?", 1)[0]
     .replace(/\/$/, "");
-  if (req.method !== "POST" || !authRoutes.has(path)) return next();
   const headers = req.headers || {},
     body = req.body || {};
+  const isLogin = req.method === "POST" && authRoutes.has(path);
+  const hasSession = /^Bearer /i.test(headers.authorization || "");
+  if (!isLogin && !hasSession) return next();
+  if (!path.startsWith("/api/") || accountHelpRoutes.has(path) || path.startsWith("/api/hub/update-policy/")) return next();
   if (
     [headers["x-korlix-app"], body.client_app].some(
       (app) => app && app !== "korlix_ai",

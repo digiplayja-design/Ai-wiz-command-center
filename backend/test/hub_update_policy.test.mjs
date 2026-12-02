@@ -1,3 +1,4 @@
+import express from "express";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -105,4 +106,37 @@ test("published hub auth format can be gated on both stores without revoking ses
     { path: "/api/auth/signout" },
   ])
     assert.equal(request(params).next, true);
+});
+
+test("legacy native hub sessions receive the right store message while current builds and companions continue", async (t) => {
+  const env = { KORLIX_HUB_IOS_MIN_BUILD: "149" };
+  const app = express();
+  app.use(express.json());
+  app.use((req, res, next) => requireCurrentHubBuild(req, res, next, env));
+  app.use((_req, res) => res.sendStatus(204));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const root = `http://127.0.0.1:${server.address().port}/api`;
+  const legacy = { "x-korlix-device-id": "korlix_1796140800000_32871", "x-korlix-platform": "iOS" };
+  const read = (path, extra = {}) => fetch(root + path, {headers: { ...legacy, ...extra, authorization: "Bearer fixture" }});
+  const login = await fetch(root + "/auth/signin", {method: "POST", headers: legacy});
+  assert.equal(login.status, 426);
+  assert.match((await login.json()).error, /App Store/);
+  assert.equal((await read("/me")).status, 426);
+  assert.equal((await read("/me", {"x-korlix-app":"korlix_ai", "x-korlix-hub-build":"148"})).status, 426);
+  assert.equal((await read("/me", {"x-korlix-app":"korlix_ai", "x-korlix-hub-build":"149"})).status, 204);
+  for (const app of ["korlix_messenger","korlix_brain","receipt_wiz","korlix_copybox","magic_camera","esha_by_korlix","auto_email"]) {
+    assert.equal((await read("/me", {"x-korlix-app":app})).status, 204);
+  }
+  assert.equal((await read("/me", {"x-korlix-device-id":"unidentified"})).status, 204);
+  assert.equal((await read("/me", {"x-korlix-platform":"web"})).status, 204);
+  assert.equal((await read("/me", {"x-korlix-platform":"android"})).status, 204);
+  for (const path of ["/auth/signout", "/auth/password-reset", "/account/delete-request", "/report-output", "/hub/update-policy/ios"]) {
+    assert.equal((await read(path)).status, 204);
+  }
+  env.KORLIX_HUB_ANDROID_MIN_BUILD = "150";
+  assert.match((await (await read("/me", {"x-korlix-platform":"android"})).json()).error, /Google Play/);
+  env.KORLIX_HUB_IOS_MIN_BUILD = "0";
+  assert.equal((await read("/me")).status, 204);
 });

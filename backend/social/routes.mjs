@@ -24,6 +24,8 @@ export function registerSocial(app, { database, requireUser, logger = console, e
   const groupActions = new Set(['groups','group_create','group_details','group_invite','group_accept','group_decline','group_rename','group_remove','group_leave','group_messages','group_message','group_send','group_read','group_delete_message']);
   for (const action of groupActions) actions.add(action);
   const reads = new Set(['online_watches', 'online_events', 'bootstrap', 'members', 'member', 'wall', 'connections', 'messages', 'message', 'topics', 'topic', 'blocks', 'reports']);
+  actions.add('wall_review');
+  reads.add('wall_review');
   reads.add('message_receipts');
   reads.add('messenger_inbox');
   for (const action of ['groups','group_details','group_messages','group_message']) reads.add(action);
@@ -66,7 +68,8 @@ export function registerSocial(app, { database, requireUser, logger = console, e
       const groupAction = groupActions.has(action) || groupReport || action === 'moderate';
       const mediaChat = chatActions.has(action) || ['group_messages','group_message','group_send'].includes(action);
       const discoverReport = action === 'report' && ['video','news'].includes(data.kind);
-      const wallStaff = action === 'remove_wall_content' || (action === 'topic' && data.wall_controls === 'true');
+      const wallStaff = action === 'remove_wall_content' || action === 'wall_review' ||
+        (['bootstrap','topic'].includes(action) && data.wall_controls === 'true');
       const result = await database.rpc(wallStaff ? 'korlix_social_wall_staff_v1' : action === 'react' ? 'korlix_social_react_v1' : action === 'messenger_inbox' ? 'korlix_messenger_inbox_v1' : receiptActions.has(action) ? 'korlix_social_receipts_v1' : onlineActions.has(action) ? 'korlix_social_online_v1' : discoverReport || action === 'moderate' ? 'korlix_social_discover_v1' : ['dump_schedule','dump_cancel'].includes(action) ? 'korlix_social_dump_v1' : mediaChat ? 'korlix_social_media_chat_v1' : groupAction ? 'korlix_social_groups_v1' : callActions.has(action) ? 'korlix_social_calls_v1' : 'korlix_social_v1', { p_actor: user.id, p_action: groupReport ? 'group_report' : action, p_data: data });
       if (result.error) {
         const code = result.error.code;

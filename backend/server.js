@@ -5202,6 +5202,8 @@ function korlixForwardHeaders(req) {
       lower === "authorization" ||
       lower === "x-korlix-device-id" ||
       lower === "x-korlix-device-label" ||
+      lower === "x-korlix-app" ||
+      lower === "x-korlix-hub-build" ||
       lower === "x-korlix-platform"
     ) {
       headers[name] = Array.isArray(value) ? value.join(",") : String(value || "");
