@@ -47,8 +47,8 @@ Future<void> mountSignup(
   expect(find.byKey(const Key('auth-privacy-link')), findsOneWidget);
   expect(find.byKey(const Key('signup-age-range')), findsNothing);
   await tap(tester, find.text('New here? Create account'));
-  expect(find.text('Basic · Free'), findsOneWidget);
-  expect(find.byKey(const Key('signup-plan-pro')), findsNothing);
+  expect(find.byKey(const Key('auth-email')), findsNothing);
+  await chooseBasicSignup(tester);
   await tester.ensureVisible(find.byKey(const Key('auth-email')));
   await tester.enterText(
     find.byKey(const Key('auth-email')),
@@ -174,6 +174,7 @@ void main() {
     );
     await tap(tester, find.text('Already have an account? Sign in'));
     await tap(tester, find.text('New here? Create account'));
+    await chooseBasicSignup(tester);
     expect(find.byKey(const Key('signup-parent-permission')), findsNothing);
     expect(
       tester
@@ -258,6 +259,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tap(tester, find.text('New here? Create account'));
+        await chooseBasicSignup(tester);
         await selectSignupAge(tester, '16–17');
         await tap(tester, find.byKey(const Key('signup-parent-permission')));
         await tap(tester, find.byKey(const Key('signup-policy-acceptance')));

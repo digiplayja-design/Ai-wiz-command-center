@@ -290,6 +290,7 @@ void main() {
       await enterCredentials(tester);
       tester.testTextInput.log.clear();
       await tap(tester, find.text('New here? Create account'));
+      await chooseBasicSignup(tester);
       expect(finishedAutofill(tester), contains(false));
       expect(finishedAutofill(tester), isNot(contains(true)));
       expect(passwordField(tester).autofillHints, [AutofillHints.newPassword]);

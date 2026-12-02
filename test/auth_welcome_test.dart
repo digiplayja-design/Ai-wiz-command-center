@@ -58,6 +58,7 @@ void main() {
       await tester.ensureVisible(find.text('New here? Create account'));
       await tester.tap(find.text('New here? Create account'));
       await tester.pumpAndSettle();
+      await chooseBasicSignup(tester);
       await credentials(tester);
       await acceptAdultSignup(tester);
       await tester.ensureVisible(find.text('Create free account'));
@@ -134,6 +135,7 @@ void main() {
       await tester.ensureVisible(find.text('Use a different email address'));
       await tester.tap(find.text('Use a different email address'));
       await tester.pumpAndSettle();
+      await chooseBasicSignup(tester);
       for (final field in tester.widgetList<TextField>(
         find.byType(TextField),
       )) {

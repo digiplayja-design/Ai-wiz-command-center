@@ -1216,6 +1216,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   bool _isSignUp = false;
   String _signupPlan = 'basic';
+  bool _choosingSignupPlan = false;
   late bool _showWelcome;
   KorlixSignupAgeBand? _signupAgeBand;
   bool _acceptedSignupPolicies = false;
@@ -1244,6 +1245,7 @@ class _AuthScreenState extends State<AuthScreen> {
     setState(() {
       _showWelcome = false;
       _isSignUp = signUp;
+      _choosingSignupPlan = signUp;
       _signupAgeBand = null;
       _acceptedSignupPolicies = false;
       _parentPermission = false;
@@ -1586,6 +1588,16 @@ class _AuthScreenState extends State<AuthScreen> {
     final seasonalDate = widget.seasonalDate ?? DateTime.now();
     final signup = _isSignUp;
     final colorfulSignup = signup || _showWelcome || _confirmationEmail != null;
+    if (signup && _choosingSignupPlan && _confirmationEmail == null && !_showWelcome) {
+      return KorlixSignupPlanPicker(
+        onSignIn: () => _chooseAuthMode(signUp: false),
+        onAccessibility: () => openKorlixAccessibility(context),
+        onChanged: (value) => setState(() {
+          _signupPlan = value;
+          _choosingSignupPlan = false;
+        }),
+      );
+    }
     return Scaffold(
       appBar: _showWelcome ? AppBar(
         automaticallyImplyLeading: false,
@@ -1719,7 +1731,17 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
             if (!signup && korlixIsOctober(seasonalDate))
               KorlixOctoberGreeting(date: seasonalDate),
-            if (signup) ...[const KorlixSignupHeader()],
+            if (signup) ...[
+              const KorlixSignupHeader(),
+              Align(alignment: Alignment.centerLeft, child: TextButton(
+                key: const Key('signup-plan-options'),
+                onPressed: busy ? null : () {
+                  FocusScope.of(context).unfocus();
+                  setState(() => _choosingSignupPlan = true);
+                },
+                child: Text('${korlixSignupPlanName(_signupPlan)} · Change plan'),
+              )),
+            ],
             if (!holiday) accessibility,
             if (holiday) const KorlixHolidayHeading(),
             if (!signup && !holiday) ...[
@@ -1934,7 +1956,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     )
                   : Text(
-                      signup ? 'Create free account' : 'Sign in',
+                      signup ? (_signupPlan == 'basic' ? 'Create free account' : 'Create account and verify email') : 'Sign in',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 17,
@@ -1942,24 +1964,6 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
             ),
-            if (signup)
-              ExpansionTile(
-                key: const Key('signup-plan-options'),
-                tilePadding: EdgeInsets.zero,
-                title: Text(
-                  _signupPlan == 'basic'
-                      ? 'Basic · Free'
-                      : 'Selected plan: ${_signupPlan.toUpperCase()}',
-                ),
-                subtitle: const Text('Compare plans or choose a trial'),
-                children: [
-                  KorlixSignupPlanPicker(
-                    value: _signupPlan,
-                    enabled: !busy,
-                    onChanged: (value) => setState(() => _signupPlan = value),
-                  ),
-                ],
-              ),
             const SizedBox(height: 8),
             TextButton(
               onPressed: korlixSoundAction(

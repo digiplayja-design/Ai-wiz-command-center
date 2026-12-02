@@ -1,3 +1,4 @@
+import 'helpers/signup_eligibility.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -81,6 +82,7 @@ void main() {
     expect(find.text('Choose your Korlix plan'), findsOneWidget);
     await tap(tester, find.text('Close'));
     await tap(tester, find.byKey(const Key('welcome-create-account')));
+    await chooseBasicSignup(tester);
     expect(find.text('Create your account'), findsOneWidget);
     expect(find.byKey(const Key('signup-age-range')), findsOneWidget);
     expect(find.byKey(const Key('signup-policy-acceptance')), findsOneWidget);
@@ -190,6 +192,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tap(tester, find.byKey(const Key('welcome-create-account')));
+        await chooseBasicSignup(tester);
         expect(
           find.text('Create your account').hitTestable(),
           findsOneWidget,
@@ -296,6 +299,7 @@ void main() {
       await capture(boundary, '$theme-welcome-transcript');
       await tap(tester, find.byTooltip('Close introduction'));
       await tap(tester, find.byKey(const Key('welcome-create-account')));
+      await chooseBasicSignup(tester);
       expect(
         find.text('Create your account').hitTestable(),
         findsOneWidget,

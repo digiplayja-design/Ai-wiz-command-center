@@ -13,9 +13,13 @@ if [[ -z "$version" || "$version" != *+* ]]; then
   exit 1
 fi
 source_build="${version##*+}"
-if (( next <= source_build )); then
-  echo 'The supplied Play version code is older than this source; verify the tracks and drafts.' >&2
+if [[ ! "$source_build" =~ ^[1-9][0-9]{0,9}$ ]] || (( 10#$source_build > 2100000000 )); then
+  echo 'The checked-in build number must be a valid Play version code.' >&2
   exit 1
+fi
+# An explicitly reserved release build can exceed the latest Play upload.
+if (( 10#$source_build > next )); then
+  next=$((10#$source_build))
 fi
 
 # Also validate a direct release build, including an explicit public client

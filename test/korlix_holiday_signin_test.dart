@@ -54,7 +54,7 @@ void main() {
       await t.tap(signUp);
       await t.pumpAndSettle();
       expect(find.byType(KorlixHolidaySignIn), findsNothing);
-      expect(find.text('Basic · Free'), findsOneWidget);
+      expect(find.text('Choose your plan'), findsOneWidget);
       expect(video.playing[1], false);
       await t.pumpWidget(const SizedBox());
     },

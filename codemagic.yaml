@@ -45,7 +45,7 @@ workflows:
           python3 scripts/prepare_ios_release.py \
             --bundle-id com.korlixdeveloper.korlixai --app-id 6783100102 \
             --require-existing-build --environment-file "$CM_ENV"
-          cp docs/releases/christmas-models-20261119/korlix-ai-notes.txt release_notes_en-US.txt
+          cp docs/releases/holiday-20261202/korlix-ai-notes.txt release_notes_en-US.txt
       - &korlix_hub_ios_checks
         name: Validate current iOS app and shared calling code
         script: |

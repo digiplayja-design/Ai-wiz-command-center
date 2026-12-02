@@ -131,16 +131,17 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tap(tester, find.text('New here? Create account'));
-      final title = find.text('Create your account');
-      expect(Theme.of(tester.element(title)).brightness, Brightness.light);
-      expect(find.byKey(const Key('signup-plan-ultra')), findsNothing);
-      await tap(tester, find.byKey(const Key('signup-plan-options')));
+      expect(find.byKey(const Key('auth-email')), findsNothing);
+      expect(
+        Theme.of(tester.element(find.text('Choose your plan'))).brightness,
+        Brightness.light,
+      );
       final ultra = find.byKey(const Key('signup-plan-ultra'));
       final pro = find.byKey(const Key('signup-plan-pro'));
       final basic = find.byKey(const Key('signup-plan-basic'));
       expect(tester.getTopLeft(ultra).dy, lessThan(tester.getTopLeft(pro).dy));
       expect(tester.getTopLeft(pro).dy, lessThan(tester.getTopLeft(basic).dy));
-      expect(find.text('Most features are extremely limited.'), findsOneWidget);
+      expect(find.text('Continue with free Basic'), findsOneWidget);
       await tap(tester, ultra);
       await tester.ensureVisible(find.byKey(const Key('auth-email')));
       await tester.enterText(
@@ -189,11 +190,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tap(tester, find.text('New here? Create account'));
-      await tap(tester, find.byKey(const Key('signup-plan-options')));
       for (final tier in ['ultra', 'pro', 'basic']) {
         final card = find.byKey(Key('signup-plan-$tier'));
-        await tap(tester, card);
+        await tester.ensureVisible(card);
         expect(tester.getSize(card).height, greaterThanOrEqualTo(48));
+        await tap(tester, card);
+        expect(find.byKey(const Key('auth-email')), findsOneWidget);
+        if (tier != 'basic')
+          await tap(tester, find.byKey(const Key('signup-plan-options')));
       }
       await tap(tester, find.byKey(const Key('auth-accessibility')));
       expect(find.text('Make KORLIX work for you'), findsOneWidget);

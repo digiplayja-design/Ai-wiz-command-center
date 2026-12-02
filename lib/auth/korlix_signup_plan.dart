@@ -61,23 +61,31 @@ class KorlixSignupPlanIntent {
   }
 }
 
+String korlixSignupPlanName(String tier) => switch (tier) {
+  'ultra' => 'Ultra Premium',
+  'pro' => 'Pro',
+  _ => 'Free Basic',
+};
+
 class KorlixSignupPlanPicker extends StatefulWidget {
   const KorlixSignupPlanPicker({
     super.key,
-    required this.value,
     required this.onChanged,
-    this.enabled = true,
+    required this.onSignIn,
+    required this.onAccessibility,
     this.billing,
   });
-  final String? value;
   final ValueChanged<String> onChanged;
-  final bool enabled;
+  final VoidCallback onSignIn, onAccessibility;
   final KorlixAppleBillingService? billing;
   @override
   State<KorlixSignupPlanPicker> createState() => _SignupPlanPickerState();
 }
 
 class _SignupPlanPickerState extends State<KorlixSignupPlanPicker> {
+  static const wine = Color(0xff821332);
+  static const ink = Color(0xff2c2023);
+  static const muted = Color(0xff605459);
   late final service = widget.billing ?? KorlixAppleBillingService.instance;
   @override
   void initState() {
@@ -86,179 +94,263 @@ class _SignupPlanPickerState extends State<KorlixSignupPlanPicker> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: service,
-    builder: (context, _) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          header: true,
-          child: const Text(
-            'Choose your plan',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          key: const Key('signup-trial-summary'),
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: const Color(0xFFEAF7FA),
-            border: Border.all(color: const Color(0xFF007A91)),
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Semantics(
-                header: true,
-                child: const Text(
-                  '3-day free trial',
-                  style: TextStyle(
-                    color: Color(0xFF006476),
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'For eligible new Ultra and Pro subscribers.',
-                style: TextStyle(
-                  color: Color(0xFF102D3B),
-                  height: 1.4,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '${service.isStorePlatform ? '' : 'Activate in the Android or iOS app. '}'
-                'After the trial, your plan automatically renews monthly at the '
-                'store price unless canceled. The store confirms eligibility '
-                'before you subscribe.',
-                style: const TextStyle(color: Color(0xFF405865), height: 1.5),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        for (final tier in const ['ultra', 'pro', 'basic']) ...[
-          _card(tier),
-          const SizedBox(height: 10),
-        ],
-        Text(
-          service.isStorePlatform
-              ? 'Create and verify your account first. A trial starts only after '
-                    'you confirm it with the store. Eligible trials last 3 days, then renew '
-                    'monthly at the displayed price unless canceled. You can keep Basic '
-                    'without starting a subscription.'
-              : 'Create and verify your account here, then sign in to the Android or iOS app '
-                    'to activate an eligible 3-day trial. Trials renew monthly at the store price '
-                    'unless canceled. Basic remains free.',
-          style: const TextStyle(color: Color(0xFF405865), height: 1.5),
-        ),
-      ],
-    ),
-  );
-
-  Widget _card(String tier) {
-    final basic = tier == 'basic';
-    final ultra = tier == 'ultra';
-    final selected = widget.value == tier;
-    final productId = ultra ? service.ultraProductId : service.proProductId;
-    final price = basic ? 'Free' : service.renewalPriceFor(productId);
-    final trial = !basic && service.hasThreeDayTrial(productId);
-    final title = ultra
-        ? 'Ultra'
-        : basic
-        ? 'Basic'
-        : 'Pro';
-    final details = basic
-        ? 'Most features are extremely limited.'
-        : ultra
-        ? 'Our highest individual plan. Higher limits, LIVE CONVO and no ads.'
-        : 'More room for everyday creation, documents and exports.';
-    return Semantics(
-      selected: selected,
-      inMutuallyExclusiveGroup: true,
-      child: OutlinedButton(
-        key: Key('signup-plan-$tier'),
-        onPressed: widget.enabled ? () => widget.onChanged(tier) : null,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: const Color(0xFF102D3B),
-          backgroundColor: selected ? const Color(0xFFF0FAFC) : Colors.white,
-          padding: const EdgeInsets.all(18),
-          side: BorderSide(
-            color: selected || ultra
-                ? const Color(0xFF007A91)
-                : const Color(0xFF879EA9),
-            width: selected ? 2.5 : 1,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (ultra) ...[
-              const Text(
-                'RECOMMENDED',
-                style: TextStyle(
-                  color: Color(0xFF006C80),
-                  fontSize: 11,
-                  letterSpacing: 1.5,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
-            Row(
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.white,
+    body: SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 464),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
+                Row(
+                  children: [
+                    Image.asset(
+                      'assets/holiday_signin/mark.png',
+                      width: 29,
+                      height: 34,
+                      excludeFromSemantics: true,
+                    ),
+                    const SizedBox(width: 9),
+                    const Expanded(
+                      child: Text(
+                        'KORLIX AI',
+                        style: TextStyle(
+                          fontSize: 16,
+                          letterSpacing: 1.6,
+                          fontWeight: FontWeight.w800,
+                          color: ink,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: widget.onSignIn,
+                      child: const Text(
+                        'Sign in',
+                        style: TextStyle(color: wine),
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(color: Color(0xffede5e7)),
+                const SizedBox(height: 12),
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Choose your plan',
+                    style: TextStyle(
+                      fontFamily: 'KorlixSignupTitle',
+                      fontSize: 34,
+                      color: ink,
+                      height: 1.15,
                     ),
                   ),
                 ),
-                ExcludeSemantics(
-                  child: Icon(
-                    selected
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_unchecked,
-                    color: const Color(0xFF006C80),
+                const SizedBox(height: 5),
+                const Text(
+                  'Start with a free trial or join with Basic.',
+                  style: TextStyle(color: muted),
+                ),
+                const SizedBox(height: 16),
+                ListenableBuilder(
+                  listenable: service,
+                  builder: (context, _) => Column(
+                    children: [
+                      _paid('ultra'),
+                      const SizedBox(height: 10),
+                      _paid('pro'),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton(
+                  key: const Key('signup-plan-basic'),
+                  onPressed: () => widget.onChanged('basic'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    minimumSize: const Size.fromHeight(56),
+                    foregroundColor: ink,
+                    backgroundColor: const Color(0xfffaf8f6),
+                    side: const BorderSide(color: Color(0xffe0d5d9)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                  ),
+                  child: const Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Continue with free Basic',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              'Limited daily access · No subscription',
+                              style: TextStyle(fontSize: 13, color: muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.arrow_forward, size: 18),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  service.isStorePlatform
+                      ? 'Eligible trials renew monthly unless canceled. Your trial starts only after you verify your email and confirm in ${service.storeName}.'
+                      : 'Eligible 3-day trials renew monthly unless canceled. Verify your email and confirm your offer in the Android or iOS app.',
+                  style: const TextStyle(
+                    color: muted,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('signup-plan-accessibility'),
+                    onPressed: widget.onAccessibility,
+                    icon: const Icon(Icons.accessibility_new),
+                    label: const Text('Accessibility'),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              details,
-              style: TextStyle(
-                height: 1.4,
-                fontWeight: basic ? FontWeight.w800 : FontWeight.normal,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              basic
-                  ? 'Free • No subscription'
-                  : trial
-                  ? '3-day free trial, then $price / month'
-                  : price != null
-                  ? '$price / month • 3-day free trial subject to store eligibility'
-                  : '3-day free trial if eligible • Store price shown before confirmation',
-              style: const TextStyle(
-                color: Color(0xFF006476),
-                height: 1.4,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
+          ),
         ),
+      ),
+    ),
+  );
+
+  Widget _paid(String tier) {
+    final ultra = tier == 'ultra';
+    final name = korlixSignupPlanName(tier);
+    final id = ultra ? service.ultraProductId : service.proProductId;
+    final price = service.renewalPriceFor(id);
+    final eligible = service.hasThreeDayTrial(id);
+    final unconfirmed = price == null;
+    final foreground = ultra ? Colors.white : ink;
+    final badge = eligible
+        ? '3 days free'
+        : unconfirmed
+        ? '3 days if eligible'
+        : 'Monthly';
+    final action = eligible
+        ? 'Try $name free'
+        : unconfirmed
+        ? 'Review $name trial'
+        : 'Choose $name';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(
+        color: ultra ? wine : Colors.white,
+        gradient: ultra
+            ? const LinearGradient(
+                colors: [Color(0xff6c102d), Color(0xff9d2947)],
+              )
+            : null,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: ultra ? wine : const Color(0xffdbc5cc)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 5,
+            children: [
+              Text(
+                name,
+                style: TextStyle(
+                  fontSize: 23,
+                  color: foreground,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: ultra
+                      ? const Color(0xff73152f)
+                      : const Color(0xfffae9ee),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: ultra
+                        ? const Color(0xffd8a5ae)
+                        : const Color(0xffefd9df),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    badge,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: ultra ? Colors.white : wine,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            ultra
+                ? 'More Live Convo time with Rici. No ads.'
+                : 'Higher AI limits, voice input and PDF export.',
+            style: TextStyle(color: ultra ? Colors.white : muted, fontSize: 14),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            price == null
+                ? 'Renewal price shown before confirmation.'
+                : eligible
+                ? 'Then $price/month'
+                : '$price/month',
+            style: TextStyle(color: foreground, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          FilledButton(
+            key: Key('signup-plan-$tier'),
+            onPressed: () => widget.onChanged(tier),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(48),
+              backgroundColor: ultra ? Colors.white : wine,
+              foregroundColor: ultra ? wine : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(11),
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    action,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                const Icon(Icons.arrow_forward, size: 18),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

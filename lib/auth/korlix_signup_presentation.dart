@@ -77,7 +77,7 @@ class KorlixSignupHeader extends StatelessWidget {
       ),
       const SizedBox(height: 12),
       const Text(
-        'Start with a free Basic account. You can choose a paid plan whenever you’re ready.',
+        'Verify your email to finish creating your account.',
         style: TextStyle(color: Color(0xFF405865), fontSize: 16, height: 1.5),
       ),
     ],
