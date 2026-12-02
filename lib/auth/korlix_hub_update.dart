@@ -12,6 +12,33 @@ import '../reviews/korlix_store_review.dart';
 
 const _iosListing = 'https://apps.apple.com/app/id6783100102';
 
+int? _installedHubBuild;
+
+Future<int> korlixInstalledHubBuild() async {
+  if (kIsWeb ||
+      ![
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      ].contains(defaultTargetPlatform))
+    return 0;
+  if (_installedHubBuild != null) return _installedHubBuild!;
+  try {
+    final info = await PackageInfo.fromPlatform().timeout(
+      const Duration(seconds: 2),
+    );
+    if (info.packageName != 'com.korlixdeveloper.korlixai') return 0;
+    final build = int.tryParse(info.buildNumber) ?? 0;
+    if (build > 0) _installedHubBuild = build;
+    return build;
+  } catch (_) {
+    return 0;
+  }
+}
+
+Map<String, String> get korlixHubBuildHeaders => _installedHubBuild == null
+    ? const {}
+    : {'X-Korlix-Hub-Build': '$_installedHubBuild'};
+
 /// Applies the hub's store-specific minimum on startup and foreground return.
 /// The published minimum is zero until that store's update is available.
 class KorlixHubUpdate extends StatefulWidget {
@@ -68,10 +95,7 @@ class _KorlixHubUpdateState extends State<KorlixHubUpdate>
         key = 'korlix.hub.minimum.$platform';
     try {
       final build =
-          await (widget.installedBuild?.call() ??
-              PackageInfo.fromPlatform().then(
-                (p) => int.tryParse(p.buildNumber) ?? 0,
-              ));
+          await (widget.installedBuild?.call() ?? korlixInstalledHubBuild());
       if (build <= 0 || !mounted) return;
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;

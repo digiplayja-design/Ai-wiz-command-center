@@ -4,9 +4,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:ai_wiz_command_center/main.dart' as app;
 import 'package:ai_wiz_command_center/auth/korlix_hub_update.dart';
 
 void main() {
+  testWidgets(
+    'hub sign-in and session renewal send the installed native build',
+    (t) async {
+      SharedPreferences.setMockInitialValues({});
+      PackageInfo.setMockInitialValues(
+        appName: 'Korlix AI',
+        packageName: 'com.korlixdeveloper.korlixai',
+        version: '12.0.7',
+        buildNumber: '151',
+        buildSignature: '',
+      );
+      await app.KorlixDeviceStore.ensureLoaded();
+      final headers = app.KorlixDeviceStore.headers();
+      expect(headers['X-Korlix-Hub-Build'], '151');
+      expect(headers['X-Korlix-Platform'], 'android');
+      expect(
+        headers['X-Korlix-Device-Id'],
+        matches(RegExp(r'^korlix_\d{12,14}_\d{1,10}$')),
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     testWidgets('minimum build, store and rollback work on ${platform.name}', (
       t,

@@ -654,10 +654,11 @@ class KorlixDeviceStore {
   static Future<void> _load() async {
     kKorlixDeviceId = await loadOrCreateDeviceId();
     kKorlixDeviceLabel = await loadOrCreateDeviceLabel();
+    await korlixInstalledHubBuild();
   }
 
   static Map<String, String> headers() {
-    final headers = <String, String>{};
+    final headers = <String, String>{...korlixHubBuildHeaders};
 
     if (kKorlixDeviceId != null && kKorlixDeviceId!.isNotEmpty) {
       headers['X-Korlix-Device-Id'] = kKorlixDeviceId!;
