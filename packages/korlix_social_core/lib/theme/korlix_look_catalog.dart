@@ -15,6 +15,24 @@ class KorlixLookTemplate {
 
 const korlixLookTemplates = [
   KorlixLookTemplate(
+    'Peppermint Ribbon',
+    'christmas_red',
+    'ribbon',
+    'Red ribbon on a warm white screen.',
+  ),
+  KorlixLookTemplate(
+    'Evergreen Garland',
+    'winter_evergreen',
+    'garland',
+    'Pine sprigs with small golden lights.',
+  ),
+  KorlixLookTemplate(
+    'Frosted Window',
+    'frosted_blue',
+    'frost',
+    'Snow crystals on a pale blue background.',
+  ),
+  KorlixLookTemplate(
     'Signature Orbit',
     'korlix_blue',
     'orbit',

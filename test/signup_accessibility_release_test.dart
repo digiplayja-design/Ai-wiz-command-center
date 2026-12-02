@@ -133,6 +133,8 @@ void main() {
       await tap(tester, find.text('New here? Create account'));
       final title = find.text('Create your account');
       expect(Theme.of(tester.element(title)).brightness, Brightness.light);
+      expect(find.byKey(const Key('signup-plan-ultra')), findsNothing);
+      await tap(tester, find.byKey(const Key('signup-plan-options')));
       final ultra = find.byKey(const Key('signup-plan-ultra'));
       final pro = find.byKey(const Key('signup-plan-pro'));
       final basic = find.byKey(const Key('signup-plan-basic'));
@@ -187,6 +189,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tap(tester, find.text('New here? Create account'));
+      await tap(tester, find.byKey(const Key('signup-plan-options')));
       for (final tier in ['ultra', 'pro', 'basic']) {
         final card = find.byKey(Key('signup-plan-$tier'));
         await tap(tester, card);

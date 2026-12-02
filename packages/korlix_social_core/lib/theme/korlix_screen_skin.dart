@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+
 import 'korlix_theme.dart';
 
 const korlixScreenSkinIds = [
@@ -13,6 +15,9 @@ const korlixScreenSkinIds = [
   'contour',
   'orbit',
   'linen',
+  'ribbon',
+  'garland',
+  'frost',
 ];
 final kKorlixScreenSkinNotifier = ValueNotifier<String>('classic');
 String korlixNormalizeScreenSkin(String value) =>
@@ -27,6 +32,9 @@ String korlixScreenSkinLabel(String id) => switch (id) {
   'contour' => 'Contour',
   'orbit' => 'Orbit',
   'linen' => 'Linen',
+  'ribbon' => 'Peppermint Ribbon',
+  'garland' => 'Pine Garland',
+  'frost' => 'Window Frost',
   _ => 'Classic',
 };
 String korlixScreenSkinDescription(String id) => switch (id) {
@@ -38,6 +46,9 @@ String korlixScreenSkinDescription(String id) => switch (id) {
   'mesh' => 'Blended pools of color with a soft, satin finish.',
   'contour' => 'Fine flowing lines and a quiet, sculpted frame.',
   'orbit' => 'Luminous orbital rings and scattered points of light.',
+  'ribbon' => 'Fine candy stripes at the corners.',
+  'garland' => 'Evergreen sprigs and small lights along the edges.',
+  'frost' => 'Six-point snow crystals around the frame.',
   'linen' => 'A subtle woven texture with a clean, tactile edge.',
   _ => 'A clean screen with no decorative wrapper.',
 };
@@ -162,7 +173,8 @@ class KorlixScreenSkinPainter extends CustomPainter {
     );
     canvas.save();
     canvas.clipRect(rect);
-    if (palette.id == 'christmas_red') _christmasSnow(canvas, size);
+    if (palette.id == 'christmas_red' && skinId != 'frost')
+      _christmasSnow(canvas, size);
     switch (korlixNormalizeScreenSkin(skinId)) {
       case 'glass':
         _glass(canvas, size);
@@ -180,12 +192,60 @@ class KorlixScreenSkinPainter extends CustomPainter {
         _contour(canvas, size);
       case 'orbit':
         _orbit(canvas, size);
+      case 'ribbon':
+        _ribbon(canvas, size);
+      case 'garland':
+        _garland(canvas, size);
+      case 'frost':
+        _christmasSnow(canvas, size);
       case 'linen':
         _linen(canvas, size);
       default:
         break;
     }
     canvas.restore();
+  }
+
+  void _ribbon(Canvas canvas, Size size) {
+    final ink = Paint()
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 9; i++) {
+      final step = i * 11.0;
+      ink.color = (i.isEven ? palette.primary : palette.secondary).withValues(
+        alpha: .14,
+      );
+      canvas.drawLine(Offset(0, step), Offset(step, 0), ink);
+      canvas.drawLine(
+        Offset(size.width - step, size.height),
+        Offset(size.width, size.height - step),
+        ink,
+      );
+    }
+  }
+
+  void _garland(Canvas canvas, Size size) {
+    final twig = Paint()
+      ..color = palette.secondary.withValues(alpha: .25)
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    final light = Paint()..color = palette.premium.withValues(alpha: .65);
+    for (var side = 0; side < 2; side++) {
+      canvas.save();
+      if (side == 1) {
+        canvas.translate(size.width, size.height);
+        canvas.rotate(math.pi);
+      }
+      canvas.drawLine(const Offset(0, 4), const Offset(92, 26), twig);
+      for (var i = 1; i <= 9; i++) {
+        final stem = Offset(i * 9, 4 + i * 2.1);
+        canvas.drawLine(stem, stem + const Offset(-6, -8), twig);
+        canvas.drawLine(stem, stem + const Offset(-9, 5), twig);
+        if (i % 3 == 0)
+          canvas.drawCircle(stem + const Offset(-3, 7), 2.6, light);
+      }
+      canvas.restore();
+    }
   }
 
   void _christmasSnow(Canvas canvas, Size size) {
@@ -206,9 +266,13 @@ class KorlixScreenSkinPainter extends CustomPainter {
         canvas.drawLine(center, tip, paint);
         final branch = center + (tip - center) * .62;
         for (final turn in [-.7, .7]) {
-          canvas.drawLine(branch,
-            branch + Offset(math.cos(angle + turn), math.sin(angle + turn)) * (radius * .32),
-            paint);
+          canvas.drawLine(
+            branch,
+            branch +
+                Offset(math.cos(angle + turn), math.sin(angle + turn)) *
+                    (radius * .32),
+            paint,
+          );
         }
       }
     }

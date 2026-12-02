@@ -38,7 +38,10 @@ class SpreadsheetPicker extends FilePicker {
   }) async {
     picks++;
     expect(withData, true);
-    expect(allowedExtensions, containsAll(['csv', 'tsv', 'xlsx']));
+    expect(
+      allowedExtensions,
+      containsAll(['csv', 'tsv', 'xls', 'xlsx', 'pdf', 'doc', 'docx', 'png']),
+    );
     return pending?.future ?? (file == null ? null : FilePickerResult([file!]));
   }
 
@@ -136,6 +139,89 @@ void main() {
   }
 
   testWidgets(
+    'list preview compares updates, excludes conflicts and reconfirms stale data',
+    (t) async {
+      Map<String, dynamic>? saved;
+      await open(t, (request) {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (request.url.path.endsWith('/preview')) {
+          expect(body['mode'], 'merge');
+          return fixtures.result({
+            'merge': true,
+            'errors': [],
+            'duplicates': 0,
+            'contacts': [
+              {
+                'name': 'May Reed',
+                'email': 'may@example.test',
+                'source': 'spreadsheet',
+                '_match': {
+                  'action': 'update',
+                  'id': 'contact',
+                  'version': 3,
+                  'changes': {
+                    'company': {
+                      'before': 'Old company',
+                      'after': 'New company',
+                    },
+                  },
+                },
+              },
+              {
+                'name': 'Needs review',
+                'source': 'spreadsheet',
+                '_match': {'action': 'conflict'},
+              },
+              {
+                'name': 'No changes',
+                'source': 'spreadsheet',
+                '_match': {'action': 'unchanged'},
+              },
+            ],
+          });
+        }
+        saved = body;
+        return http.Response('{"error":"Refresh the list preview"}', 409);
+      });
+      await upload(t);
+      expect(find.text('1 ready'), findsOneWidget);
+      expect(
+        t
+            .widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, 'Needs review'),
+            )
+            .onChanged,
+        isNull,
+      );
+      await t.tap(find.byTooltip('Compare changes'));
+      await t.pumpAndSettle();
+      expect(find.text('Old company → New company'), findsOneWidget);
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      await reveal(t, 'Save 1 contact');
+      expect(saved?['mode'], 'merge');
+      expect(saved?['contacts'].length, 1);
+      expect(
+        t
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Save 1 contact'),
+            )
+            .onPressed,
+        isNull,
+      );
+      await reveal(t, 'Refresh list preview');
+      expect(
+        t
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Save 1 contact'),
+            )
+            .onPressed,
+        isNotNull,
+      );
+    },
+  );
+
+  testWidgets(
     'spreadsheet upload previews and imports only selected rows; new contacts are visible despite prior filters',
     (tester) async {
       Map<String, dynamic>? saved, lastQuery;
@@ -163,7 +249,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Upload spreadsheet'), findsOneWidget);
+      expect(find.text('Import or update list'), findsOneWidget);
       await tester.enterText(find.byType(TextField).first, 'Existing filter');
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();

@@ -284,7 +284,9 @@ class _ContactsScreenState extends State<ContactsScreen> {
         _selected.clear();
       });
       _notify(
-        '${result['imported']} contacts imported. ${result['duplicates']} existing contacts skipped.',
+        result.containsKey('updated')
+            ? '${result['imported']} created · ${result['updated']} updated · ${result['duplicates']} unchanged'
+            : '${result['imported']} contacts imported. ${result['duplicates']} existing contacts skipped.',
       );
       await _load();
     }
@@ -1729,7 +1731,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
                 key: const Key('import-contacts'),
                 onPressed: _import,
                 icon: const Icon(Icons.file_upload_outlined, size: 16),
-                label: const Text('Upload spreadsheet'),
+                label: const Text('Import or update list'),
               ),
               const SizedBox(width: 10),
               FilledButton.icon(
@@ -1750,7 +1752,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
                 key: const Key('import-contacts'),
                 onPressed: _operation || _locked ? null : _import,
                 icon: const Icon(Icons.upload_file_outlined),
-                label: const Text('Upload spreadsheet'),
+                label: const Text('Import or update list'),
               ),
             FilledButton.icon(
               key: const Key('crm-autonomous-email'),

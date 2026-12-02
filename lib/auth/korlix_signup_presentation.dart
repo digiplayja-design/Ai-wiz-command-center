@@ -63,16 +63,6 @@ class KorlixSignupHeader extends StatelessWidget {
         ],
       ),
       const SizedBox(height: 24),
-      const Text(
-        'YOUR NEXT CHAPTER',
-        style: TextStyle(
-          color: Color(0xFF006C80),
-          fontSize: 12,
-          letterSpacing: 2,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-      const SizedBox(height: 8),
       Semantics(
         header: true,
         child: const Text(
@@ -87,7 +77,7 @@ class KorlixSignupHeader extends StatelessWidget {
       ),
       const SizedBox(height: 12),
       const Text(
-        'Choose your plan. Bring your ideas to life.',
+        'Start with a free Basic account. You can choose a paid plan whenever you’re ready.',
         style: TextStyle(color: Color(0xFF405865), fontSize: 16, height: 1.5),
       ),
     ],

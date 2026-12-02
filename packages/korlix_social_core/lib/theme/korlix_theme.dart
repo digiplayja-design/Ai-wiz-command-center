@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+
 import 'korlix_button_colors.dart';
 
 const korlixThemeIds = [
   'christmas_red',
+  'winter_evergreen',
+  'frosted_blue',
   'pure_white',
   'pure_black',
   'lavender_mist',
@@ -18,7 +21,10 @@ const korlixThemeIds = [
 ];
 
 String korlixThemeDescription(String id) => switch (korlixNormalizeSkinId(id)) {
-  'christmas_red' => 'Snow-white surfaces, festive red accents and quiet snowflakes.',
+  'christmas_red' =>
+    'Snow-white surfaces, festive red accents and quiet snowflakes.',
+  'winter_evergreen' => 'Deep pine with warm candlelight and gold accents.',
+  'frosted_blue' => 'Pale ice, snowy panels and crisp cobalt accents.',
   'pure_white' => 'True white backgrounds and panels. Crisp black text.',
   'pure_black' => 'Deep black with bright silver accents.',
   'lavender_mist' => 'Airy lavender with deep violet details.',
@@ -363,6 +369,58 @@ String korlixNormalizeSkinId(String theme) {
 
 KorlixSkinPalette korlixSkinPaletteFor(String theme) {
   switch (korlixNormalizeSkinId(theme)) {
+    case 'winter_evergreen':
+      return const KorlixSkinPalette(
+        id: 'winter_evergreen',
+        label: 'Evergreen & Gold',
+        isLight: false,
+        backgroundTop: Color(0xFF10251F),
+        backgroundMid: Color(0xFF153329),
+        backgroundBottom: Color(0xFF0D211B),
+        panel: Color(0xFF193A2E),
+        panelSoft: Color(0xFF234638),
+        panelDeep: Color(0xFF102B23),
+        inputFill: Color(0xFF132F26),
+        buttonFill: Color(0xFF244839),
+        primary: Color(0xFFF6D38B),
+        secondary: Color(0xFF9BE5C2),
+        tertiary: Color(0xFFE9B5AB),
+        border: Color(0xFF719687),
+        glow: Color(0xFFE6C274),
+        text: Color(0xFFF9F5E9),
+        mutedText: Color(0xFFC1D7C9),
+        hintText: Color(0xFFADC6B9),
+        textOnAccent: Color(0xFF19251D),
+        success: Color(0xFF9CE5B3),
+        danger: Color(0xFFFFABAA),
+        premium: Color(0xFFF6D38B),
+      );
+    case 'frosted_blue':
+      return const KorlixSkinPalette(
+        id: 'frosted_blue',
+        label: 'Frosted Blue',
+        isLight: true,
+        backgroundTop: Color(0xFFF8FCFF),
+        backgroundMid: Color(0xFFEDF6FF),
+        backgroundBottom: Color(0xFFF5FAFF),
+        panel: Color(0xFFFFFFFF),
+        panelSoft: Color(0xFFE9F4FF),
+        panelDeep: Color(0xFFE0EFFB),
+        inputFill: Color(0xFFFFFFFF),
+        buttonFill: Color(0xFFEAF4FF),
+        primary: Color(0xFF194E89),
+        secondary: Color(0xFF265D79),
+        tertiary: Color(0xFF634983),
+        border: Color(0xFF809FB8),
+        glow: Color(0xFF8FBCDF),
+        text: Color(0xFF182D45),
+        mutedText: Color(0xFF455E75),
+        hintText: Color(0xFF53697D),
+        textOnAccent: Color(0xFFFFFFFF),
+        success: Color(0xFF206642),
+        danger: Color(0xFF9B2749),
+        premium: Color(0xFF795519),
+      );
     case 'christmas_red':
       return const KorlixSkinPalette(
         id: 'christmas_red',

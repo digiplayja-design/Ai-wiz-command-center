@@ -57,13 +57,13 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test('every curated look is a distinct valid color and skin combination', () {
-    expect(korlixLookTemplates.length, 18);
+    expect(korlixLookTemplates.length, 21);
     expect(
       korlixLookTemplates
           .map((look) => '${look.themeId}/${look.skinId}')
           .toSet()
           .length,
-      18,
+      21,
     );
     for (final look in korlixLookTemplates) {
       expect(korlixThemeIds, contains(look.themeId));

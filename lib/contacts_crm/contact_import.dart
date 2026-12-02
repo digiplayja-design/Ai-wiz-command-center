@@ -39,10 +39,60 @@ class _ContactImportState extends State<ContactImport> {
   String? _error;
   Map<String, dynamic>? _preview;
   final Set<int> _selected = {};
-  List<Map<String, dynamic>> get _rows =>
-      ((_preview?['contacts'] as List?) ?? [])
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+  List<Map<String, dynamic>> _rows = [];
+  bool get _merge => _preview?['merge'] == true;
+  String _action(Map<String, dynamic> row) =>
+      crmMap(row['_match'])['action']?.toString() ?? '';
+  Iterable<int> get _eligible sync* {
+    final rows = _rows;
+    for (var i = 0; i < rows.length; i++) {
+      if (!_merge || ['create', 'update'].contains(_action(rows[i]))) yield i;
+    }
+  }
+
+  String _decisionLabel(String action) => switch (action) {
+    'create' => 'New contact',
+    'update' => 'Update existing',
+    'unchanged' => 'Already up to date',
+    'conflict' => 'Review in CRM · multiple matches',
+    'name_only' => 'Review in CRM · name alone matches',
+    _ => '',
+  };
+  Future<void> _showChanges(Map<String, dynamic> row) async {
+    final changes = crmMap(crmMap(row['_match'])['changes']);
+    String display(dynamic v) => v is List
+        ? v.join(', ')
+        : (v?.toString().isNotEmpty == true ? v.toString() : 'Empty');
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Changes to ${row['name']}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final change in changes.entries)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(contactLabel(change.key)),
+                  subtitle: Text(
+                    '${display(crmMap(change.value)['before'])} → ${display(crmMap(change.value)['after'])}',
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _run(Future<Map<String, dynamic>> Function() fn) async {
     setState(() {
       _busy = true;
@@ -53,6 +103,7 @@ class _ContactImportState extends State<ContactImport> {
       if (mounted) {
         setState(() {
           _preview = p;
+          _rows = crmRows(p['contacts']);
           final sheet = crmMap(p['spreadsheet']);
           _mapping = crmMap(sheet['mapping']);
           _defaultCategory = sheet['defaultCategory'] as String? ?? 'unknown';
@@ -61,7 +112,7 @@ class _ContactImportState extends State<ContactImport> {
           _previewRevision++;
           _selected
             ..clear()
-            ..addAll(List.generate((p['contacts'] as List).length, (i) => i));
+            ..addAll(_eligible);
         });
       }
     } catch (e) {
@@ -81,7 +132,27 @@ class _ContactImportState extends State<ContactImport> {
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['csv', 'tsv', 'xlsx', 'vcf', 'vcard', 'json'],
+        allowedExtensions: _source == 'spreadsheet'
+            ? [
+                'pdf',
+                'doc',
+                'docx',
+                'xls',
+                'xlsx',
+                'xlsm',
+                'ods',
+                'odt',
+                'csv',
+                'tsv',
+                'txt',
+                'vcf',
+                'vcard',
+                'json',
+                'png',
+                'jpg',
+                'jpeg',
+              ]
+            : ['csv', 'tsv', 'xlsx', 'vcf', 'vcard', 'json'],
         withData: true,
       );
       if (picked == null || !mounted) return;
@@ -97,9 +168,11 @@ class _ContactImportState extends State<ContactImport> {
       setState(() {
         _filename = f.name;
         _preview = null;
+        _rows = [];
         _selected.clear();
         _fileBody = {
           'source': _source,
+          if (_source == 'spreadsheet') 'mode': 'merge',
           'filename': f.name,
           'content': base64Encode(f.bytes!),
         };
@@ -186,21 +259,31 @@ class _ContactImportState extends State<ContactImport> {
         '/imports',
         body: {
           'confirmed': true,
+          if (_merge) 'mode': 'merge',
           'contacts': _selected.map((i) => rows[i]).toList(),
         },
       );
-      if (result['imported'] is! int ||
+      final updated = _merge ? result['updated'] : 0;
+      if (updated is! int ||
+          updated < 0 ||
+          result['imported'] is! int ||
           result['duplicates'] is! int ||
           (result['imported'] as int) < 0 ||
           (result['duplicates'] as int) < 0 ||
-          result['imported'] + result['duplicates'] != _selected.length) {
+          result['imported'] + result['duplicates'] + updated !=
+              _selected.length) {
         throw const ContactsException(
           'CRM did not confirm the import result. Refresh your contacts before trying again.',
         );
       }
       if (mounted) Navigator.pop(context, {...result, 'source': _source});
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted)
+        setState(() {
+          _error = e.toString();
+          if (_merge && e is ContactsException && e.status == 409)
+            _mappingDirty = true;
+        });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -209,6 +292,7 @@ class _ContactImportState extends State<ContactImport> {
   void _chooseSource(String value) => setState(() {
     _source = value;
     _preview = null;
+    _rows = [];
     _filename = null;
     _fileBody = null;
     _mappingDirty = false;
@@ -224,7 +308,7 @@ class _ContactImportState extends State<ContactImport> {
           'phone': 'Phone',
           'email': 'Email',
           'facebook': 'Facebook',
-          'spreadsheet': 'Spreadsheet',
+          'spreadsheet': 'Contact list',
         }.entries)
           SizedBox(
             width: (box.maxWidth - (small ? 10 : 30)) / (small ? 2 : 4),
@@ -306,7 +390,7 @@ class _ContactImportState extends State<ContactImport> {
         'facebook' =>
           'Choose friends.json from your Facebook information export, or a contacts CSV. Names are imported; emails and phone numbers are included only if present in the file.',
         _ =>
-          'Upload Excel (.xlsx), CSV or TSV contacts. Common columns are matched automatically. Choose a worksheet, adjust column matches, then import your contacts together.',
+          'Choose a PDF, Word, Excel, OpenDocument, CSV, TSV, text, vCard, JSON, or a photo of your list. Review new contacts and changes before saving. For English scans, use up to five pages per PDF.',
       }, style: const TextStyle(color: CrmStyle.muted, fontSize: 13, height: 1.7)),
       const SizedBox(height: 22),
       Container(
@@ -333,7 +417,7 @@ class _ContactImportState extends State<ContactImport> {
             ),
             const SizedBox(height: 14),
             const Text(
-              'Bring your people together',
+              'Choose a contact list',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 7),
@@ -622,7 +706,10 @@ class _ContactImportState extends State<ContactImport> {
         spacing: 8,
         runSpacing: 8,
         children: [
-          CrmBadge('${_rows.length} ready', color: CrmStyle.cyan),
+          CrmBadge(
+            '${_merge ? _eligible.length : _rows.length} ready',
+            color: CrmStyle.cyan,
+          ),
           CrmBadge(
             '${_preview!['duplicates'] ?? 0} duplicates',
             color: CrmStyle.gold,
@@ -634,9 +721,24 @@ class _ContactImportState extends State<ContactImport> {
         ],
       ),
       const SizedBox(height: 15),
-      const Text(
-        'All valid contacts are selected. Existing CRM contacts are kept; matching email addresses or phone numbers are skipped when you import.',
-        style: TextStyle(color: CrmStyle.muted, fontSize: 12, height: 1.7),
+      if (_merge && _fileBody != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _busy ? null : () => _refreshSpreadsheet(),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Refresh list preview'),
+          ),
+        ),
+      Text(
+        _merge
+            ? 'New and updated contacts are selected. Tap the changes icon to compare fields. Check names, emails and phone numbers on scanned lists.'
+            : 'All valid contacts are selected. Matching emails or phone numbers are skipped.',
+        style: const TextStyle(
+          color: CrmStyle.muted,
+          fontSize: 12,
+          height: 1.7,
+        ),
       ),
       const SizedBox(height: 14),
       Material(
@@ -658,13 +760,14 @@ class _ContactImportState extends State<ContactImport> {
                 ),
               ),
               controlAffinity: ListTileControlAffinity.leading,
-              value: _rows.isNotEmpty && _selected.length == _rows.length,
+              value:
+                  _eligible.isNotEmpty && _selected.length == _eligible.length,
               onChanged: _busy
                   ? null
                   : (v) => setState(() {
                       _selected.clear();
                       if (v == true) {
-                        _selected.addAll(List.generate(_rows.length, (i) => i));
+                        _selected.addAll(_eligible);
                       }
                     }),
             ),
@@ -678,22 +781,35 @@ class _ContactImportState extends State<ContactImport> {
                   return CheckboxListTile(
                     dense: true,
                     controlAffinity: ListTileControlAffinity.leading,
-                    secondary: ContactAvatar(contact: c, size: 32),
+                    secondary: _action(c) == 'update'
+                        ? IconButton(
+                            icon: const Icon(Icons.compare_arrows),
+                            tooltip: 'Compare changes',
+                            onPressed: () => _showChanges(c),
+                          )
+                        : ContactAvatar(contact: c, size: 32),
                     title: Text(
                       c['name'],
                       style: const TextStyle(fontSize: 13),
                     ),
                     subtitle: Text(
-                      [c['email'], c['phone']].whereType<String>().join(' · '),
+                      [
+                        if (_merge) _decisionLabel(_action(c)),
+                        c['email'],
+                        c['phone'],
+                      ].whereType<String>().join(' · '),
                       style: const TextStyle(
                         color: CrmStyle.muted,
                         fontSize: 11,
                       ),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                     value: _selected.contains(i),
-                    onChanged: _busy
+                    onChanged:
+                        _busy ||
+                            (_merge &&
+                                !['create', 'update'].contains(_action(c)))
                         ? null
                         : (v) => setState(() {
                             if (v == true) {
@@ -744,6 +860,7 @@ class _ContactImportState extends State<ContactImport> {
             ? null
             : () => setState(() {
                 _preview = null;
+                _rows = [];
                 _selected.clear();
                 _error = null;
               }),
@@ -877,6 +994,8 @@ class _ContactImportState extends State<ContactImport> {
                         child: Text(
                           _busy
                               ? 'Importing…'
+                              : _merge
+                              ? 'Save ${_selected.length} ${_selected.length == 1 ? 'contact' : 'contacts'}'
                               : 'Import ${_selected.length} contacts',
                         ),
                       ),

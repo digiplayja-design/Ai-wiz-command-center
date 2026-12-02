@@ -2157,6 +2157,7 @@ class _SocialTopicScreenState extends State<SocialTopicScreen>
     if (!quiet) setState(() => _loading = true);
     try {
       final r = await widget.client.get('topic', {
+        'wall_controls': true,
         'id': widget.id,
         if (next && _replies.isNotEmpty) 'after': _replies.last['seq'],
       });
@@ -2167,6 +2168,7 @@ class _SocialTopicScreenState extends State<SocialTopicScreen>
       replies = replies.take(40).toList();
       for (var page = 1; page < pageCount && more; page++) {
         final nextPage = await widget.client.get('topic', {
+          'wall_controls': true,
           'id': widget.id,
           'after': replies.last['seq'],
         });
@@ -2437,15 +2439,25 @@ class _SocialTopicScreenState extends State<SocialTopicScreen>
           : 'Remove this reply?',
       topic
           ? 'This post and its discussion will no longer be visible.'
-          : 'Your reply will no longer be visible.',
+          : 'This reply will no longer be visible.',
       action: 'Remove',
     )) {
       return;
     }
     try {
-      await widget.client.post(topic ? 'delete_topic' : 'delete_reply', {
-        'id': content['id'],
-      });
+      final developerRemoval = action == 'remove-wall';
+      await widget.client.post(
+        developerRemoval
+            ? 'remove_wall_content'
+            : (topic ? 'delete_topic' : 'delete_reply'),
+        {
+          'id': content['id'],
+          if (developerRemoval) ...{
+            'kind': topic ? 'post' : 'reply',
+            'confirmed': true,
+          },
+        },
+      );
       if (mounted) {
         if (topic) {
           Navigator.pop(context);
@@ -2499,6 +2511,11 @@ class _SocialTopicScreenState extends State<SocialTopicScreen>
                     const PopupMenuItem(value: 'delete', child: Text('Remove')),
                   ] else
                     const PopupMenuItem(value: 'report', child: Text('Report')),
+                  if (!mine && _wall && _topic?['can_moderate_wall'] == true)
+                    const PopupMenuItem(
+                      value: 'remove-wall',
+                      child: Text('Remove from wall'),
+                    ),
                 ],
               ),
             ],

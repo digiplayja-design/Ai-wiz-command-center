@@ -44,6 +44,8 @@ import 'theme/korlix_action_button.dart';
 import 'theme/korlix_action_grid.dart';
 import 'auth/korlix_welcome_confirmation.dart';
 import 'auth/korlix_entry_welcome.dart';
+import 'auth/korlix_holiday_signin.dart';
+import 'auth/korlix_hub_update.dart';
 import 'onboarding/korlix_starter_tasks.dart';
 import 'billing/korlix_plan_prompt.dart';
 import 'auth/korlix_email_confirmation.dart';
@@ -532,7 +534,7 @@ class CheeChaiCheeApp extends StatelessWidget {
         _korlixScreensaverObserver,
         _korlixReviewRouteObserver,
       ],
-      builder: (context, child) => KorlixAccessibilityHost(child: KorlixReviewHost(
+      builder: (context, child) => KorlixHubUpdate(baseUrl: kKorlixBackendBaseUrl, child: KorlixAccessibilityHost(child: KorlixReviewHost(
         sessionChanges: _korlixReviewChanges,
         accountScope: () => _korlixReviewAccountScope,
         isAvailable: () => !kKorlixScreensaver.visibility.value,
@@ -576,7 +578,7 @@ class CheeChaiCheeApp extends StatelessWidget {
             endpoint: _assertValidKorlixBackendUri('$kKorlixBackendBaseUrl/api/report-output'),
             child: child ?? const SizedBox.shrink(),
           )),
-      )))),
+      ))))),
 
       routes: <String, WidgetBuilder>{
         KorlixMeetingCopilotRoute.routeName: (_) =>
@@ -1213,7 +1215,7 @@ class _AuthScreenState extends State<AuthScreen> {
   String? _preferenceMessage;
 
   bool _isSignUp = false;
-  String? _signupPlan;
+  String _signupPlan = 'basic';
   late bool _showWelcome;
   KorlixSignupAgeBand? _signupAgeBand;
   bool _acceptedSignupPolicies = false;
@@ -1382,11 +1384,6 @@ class _AuthScreenState extends State<AuthScreen> {
       }
     }
 
-    if (signingUp && _signupPlan == null) {
-      setState(() => _error = 'Choose Ultra, Pro or Basic to continue.');
-      return;
-    }
-
     if (email.isEmpty || password.isEmpty) {
       if (signingUp) KorlixOnboarding.instance.track('registration_validation_error', errorCode: 'required_fields');
       setState(() {
@@ -1465,7 +1462,7 @@ class _AuthScreenState extends State<AuthScreen> {
       }
 
       if (signingUp) {
-        await KorlixSignupPlanIntent.save(data['user']?['id']?.toString(), _signupPlan!)
+        await KorlixSignupPlanIntent.save(data['user']?['id']?.toString(), _signupPlan)
           .catchError((Object _) {});
       }
       final session = data['session'] as Map<String, dynamic>?;
@@ -1571,16 +1568,20 @@ class _AuthScreenState extends State<AuthScreen> {
       return Theme(data: kKorlixAccessibility.theme(korlixBuildTheme('pure_white')),
         child: Builder(builder: _buildAuth));
     }
+    final date = widget.seasonalDate ?? DateTime.now();
+    if (!kIsWeb && date.month == DateTime.december &&
+        (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS)) {
+      return Theme(data: kKorlixAccessibility.theme(korlixBuildTheme('christmas_red')),
+        child: Builder(builder: (context) => KorlixHolidaySignIn(child: _credentials(context, holiday: true))));
+    }
     return _buildAuth(context);
   }
 
   Widget _buildAuth(BuildContext context) {
     final skin = korlixSkinOf(context);
     final seasonalDate = widget.seasonalDate ?? DateTime.now();
-    final busy = _loading || _resetLoading;
     final signup = _isSignUp;
     final colorfulSignup = signup || _showWelcome || _confirmationEmail != null;
-    final title = signup ? 'Create your account' : 'Sign in to Korlix AI';
     return Scaffold(
       appBar: _showWelcome ? AppBar(
         automaticallyImplyLeading: false,
@@ -1651,185 +1652,7 @@ class _AuthScreenState extends State<AuthScreen> {
                           onCreateAccount: () => _chooseAuthMode(signUp: true),
                           onSignIn: () => _chooseAuthMode(signUp: false),
                         )
-                      : AutofillGroup(
-                          key: ValueKey('auth-autofill-$signup'),
-                          onDisposeAction: AutofillContextAction.cancel,
-                          child: Material(
-                            color: Colors.transparent,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (widget.showWelcome)
-                                  Align(alignment: Alignment.centerLeft,
-                                    child: IconButton(
-                                      tooltip: 'Back to welcome',
-                                      onPressed: busy ? null : () {
-                                        TextInput.finishAutofillContext(shouldSave: false);
-                                        _passwordController.clear();
-                                        setState(() => _showWelcome = true);
-                                      },
-                                      icon: const Icon(Icons.arrow_back_rounded),
-                                    )),
-                                if (!signup && korlixIsOctober(seasonalDate))
-                                  KorlixOctoberGreeting(date: seasonalDate),
-                                if (signup) ...[
-                                  const KorlixSignupHeader(),
-                                  const SizedBox(height: 20),
-                                  KorlixSignupPlanPicker(value: _signupPlan,
-                                    enabled: !busy,
-                                    onChanged: (value) => setState(() => _signupPlan = value)),
-                                ],
-                                Align(alignment: Alignment.centerRight,
-                                  child: TextButton.icon(
-                                    key: const Key('auth-accessibility'),
-                                    onPressed: () => openKorlixAccessibility(context),
-                                    icon: const Icon(Icons.accessibility_new),
-                                    label: const Text('Accessibility'))),
-                                if (!signup) ...[
-                                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                                    Image.asset('assets/branding/korlix_mini_mark.png', height: 42),
-                                    const SizedBox(width: 10),
-                                    Flexible(child: Text('KORLIX AI', style: TextStyle(
-                                      color: skin.text, fontSize: 20,
-                                      fontWeight: FontWeight.w800, letterSpacing: 1.5))),
-                                  ]),
-                                  const SizedBox(height: 24),
-                                  Text(title, style: TextStyle(color: skin.text,
-                                    fontSize: 25, height: 1.2, fontWeight: FontWeight.w800)),
-                                ],
-                                const SizedBox(height: 18),
-                                if (!signup) ...[
-                                  const KorlixAgeNotice(),
-                                  const SizedBox(height: 16),
-                                ],
-                                TextField(
-                                  key: const Key('auth-email'),
-                                  controller: _emailController,
-                                  autofillHints: const [AutofillHints.username, AutofillHints.email],
-                                  enabled: !busy,
-                                  autocorrect: false,
-                                  enableSuggestions: false,
-                                  textInputAction: TextInputAction.next,
-                                  onSubmitted: (_) => _passwordFocus.requestFocus(),
-                                  onChanged: (_) {
-                                    _emailEdited = true;
-                                    if (_preferencesReady && _rememberEmail) unawaited(_saveLoginPreferences());
-                                  },
-                                  keyboardType: TextInputType.emailAddress,
-                                  style: TextStyle(color: skin.text),
-                                  decoration: InputDecoration(
-                                    labelText: 'Email', hintText: 'you@example.com',
-                                    prefixIcon: signup ? const Icon(Icons.alternate_email_rounded,
-                                      color: Color(0xFF006C80)) : null,
-                                    filled: true, fillColor: skin.inputFill,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-                                TextField(
-                                  key: const Key('auth-password'),
-                                  controller: _passwordController,
-                                  focusNode: _passwordFocus,
-                                  autofillHints: [signup ? AutofillHints.newPassword : AutofillHints.password],
-                                  enabled: !busy,
-                                  textInputAction: TextInputAction.done,
-                                  onSubmitted: (_) => _submit(),
-                                  obscureText: _obscurePassword,
-                                  keyboardType: TextInputType.visiblePassword,
-                                  autocorrect: false, enableSuggestions: false,
-                                  smartDashesType: SmartDashesType.disabled,
-                                  smartQuotesType: SmartQuotesType.disabled,
-                                  style: TextStyle(color: skin.text),
-                                  decoration: InputDecoration(
-                                    labelText: 'Password',
-                                    prefixIcon: signup ? const Icon(Icons.lock_outline_rounded,
-                                      color: Color(0xFF006C80)) : null,
-                                    helperText: signup ? 'Use at least 6 characters.' : null,
-                                    helperMaxLines: 2,
-                                    suffixIcon: IconButton(enableFeedback: false,
-                                      tooltip: _obscurePassword ? 'Show password' : 'Hide password',
-                                      onPressed: busy ? null : () => setState(() => _obscurePassword = !_obscurePassword),
-                                      icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                                    ),
-                                    filled: true, fillColor: skin.inputFill,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
-                                  ),
-                                ),
-                                if (signup) ...[
-                                  const SizedBox(height: 18),
-                                  KorlixSignupAgeField(
-                                    ageBand: _signupAgeBand, enabled: !busy,
-                                    onChanged: (value) => setState(() {
-                                      _signupAgeBand = value;
-                                      _acceptedSignupPolicies = false;
-                                      _parentPermission = false;
-                                      _error = null;
-                                    }),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  const KorlixAgeNotice(),
-                                  KorlixSignupAcknowledgments(
-                                    ageBand: _signupAgeBand,
-                                    acceptedPolicies: _acceptedSignupPolicies,
-                                    parentPermission: _parentPermission,
-                                    enabled: !busy,
-                                    onPoliciesChanged: (value) => setState(() {
-                                      _acceptedSignupPolicies = value; _error = null;
-                                    }),
-                                    onParentPermissionChanged: (value) => setState(() {
-                                      _parentPermission = value; _error = null;
-                                    }),
-                                  ),
-                                ],
-                                if (!signup)
-                                  Align(alignment: Alignment.centerRight,
-                                    child: TextButton(
-                                      onPressed: korlixSoundAction(busy ? null : _requestPasswordReset),
-                                      child: Text(_resetLoading ? 'Sending reset email...' :
-                                        (_showForgotPassword ? 'Forgot password? Send reset email' : 'Forgot password?')),
-                                    )),
-                                _loginPreferences(context),
-                                if (_preferenceMessage != null)
-                                  Text(_preferenceMessage!, style: TextStyle(color: skin.mutedText, fontSize: 12)),
-                                if (_error != null) ...[
-                                  const SizedBox(height: 12),
-                                  Semantics(liveRegion: true, child: Text(_error!,
-                                    style: TextStyle(color: skin.danger, height: 1.4))),
-                                ],
-                                if (_message != null) ...[
-                                  const SizedBox(height: 12),
-                                  Semantics(liveRegion: true, child: Text(_message!,
-                                    style: TextStyle(color: skin.primary, height: 1.4))),
-                                ],
-                                const SizedBox(height: 16),
-                                FilledButton(
-                                  key: const Key('auth-submit'),
-                                  onPressed: korlixSoundAction(busy ||
-                                    (signup && _signupAgeBand == KorlixSignupAgeBand.under16) ? null : _submit),
-                                  style: korlixSoundButtonStyle(FilledButton.styleFrom(
-                                    minimumSize: const Size.fromHeight(54),
-                                    backgroundColor: skin.primary, foregroundColor: skin.textOnAccent,
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                  )),
-                                  child: _loading
-                                    ? SizedBox(width: 22, height: 22,
-                                        child: CircularProgressIndicator(strokeWidth: 2, color: skin.textOnAccent))
-                                    : Text(signup ? 'Create free account' : 'Sign in',
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                                ),
-                                const SizedBox(height: 8),
-                                TextButton(
-                                  onPressed: korlixSoundAction(busy ? null : () => _chooseAuthMode(signUp: !signup)),
-                                  child: Text(signup ? 'Already have an account? Sign in' : 'New here? Create account',
-                                    textAlign: TextAlign.center),
-                                ),
-                                const KorlixSignupPolicyLinks(),
-                              ],
-                            ),
-                          ),
-                        ),
+                      : _credentials(context),
                 ),
               ),
             ),
@@ -1838,7 +1661,330 @@ class _AuthScreenState extends State<AuthScreen> {
       ),
     );
   }
-}
+  Widget _credentials(BuildContext context, {bool holiday = false}) {
+    final skin = korlixSkinOf(context);
+    final seasonalDate = widget.seasonalDate ?? DateTime.now();
+    final signup = _isSignUp;
+    final busy = _loading || _resetLoading;
+    final title = signup ? 'Create your account' : 'Sign in to Korlix AI';
+    void backToWelcome() {
+      TextInput.finishAutofillContext(shouldSave: false);
+      _passwordController.clear();
+      setState(() => _showWelcome = true);
+    }
+
+    final accessibility = Align(
+      alignment: Alignment.centerRight,
+      child: TextButton.icon(
+        key: const Key('auth-accessibility'),
+        onPressed: () => openKorlixAccessibility(context),
+        icon: const Icon(Icons.accessibility_new),
+        label: const Text('Accessibility'),
+      ),
+    );
+    final forgot = Align(
+      alignment: Alignment.centerRight,
+      child: TextButton(
+        onPressed: korlixSoundAction(busy ? null : _requestPasswordReset),
+        child: Text(
+          _resetLoading
+              ? 'Sending reset email...'
+              : (_showForgotPassword
+                    ? 'Forgot password? Send reset email'
+                    : 'Forgot password?'),
+        ),
+      ),
+    );
+    return AutofillGroup(
+      key: ValueKey('auth-autofill-$signup'),
+      onDisposeAction: AutofillContextAction.cancel,
+      child: Material(
+        color: Colors.transparent,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.showWelcome && !holiday)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: IconButton(
+                  tooltip: 'Back to welcome',
+                  onPressed: busy ? null : backToWelcome,
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
+              ),
+            if (!signup && korlixIsOctober(seasonalDate))
+              KorlixOctoberGreeting(date: seasonalDate),
+            if (signup) ...[const KorlixSignupHeader()],
+            if (!holiday) accessibility,
+            if (holiday) const KorlixHolidayHeading(),
+            if (!signup && !holiday) ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Image.asset(
+                    'assets/branding/korlix_mini_mark.png',
+                    height: 42,
+                  ),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      'KORLIX AI',
+                      style: TextStyle(
+                        color: skin.text,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              Text(
+                title,
+                style: TextStyle(
+                  color: skin.text,
+                  fontSize: 25,
+                  height: 1.2,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            if (!signup && !holiday) ...[
+              const KorlixAgeNotice(),
+              const SizedBox(height: 16),
+            ],
+            TextField(
+              key: const Key('auth-email'),
+              controller: _emailController,
+              autofillHints: const [
+                AutofillHints.username,
+                AutofillHints.email,
+              ],
+              enabled: !busy,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.next,
+              onSubmitted: (_) => _passwordFocus.requestFocus(),
+              onChanged: (_) {
+                _emailEdited = true;
+                if (_preferencesReady && _rememberEmail)
+                  unawaited(_saveLoginPreferences());
+              },
+              keyboardType: TextInputType.emailAddress,
+              style: TextStyle(color: skin.text),
+              decoration: InputDecoration(
+                labelText: 'Email',
+                hintText: holiday ? 'name@example.com' : 'you@example.com',
+                prefixIcon: signup
+                    ? const Icon(
+                        Icons.alternate_email_rounded,
+                        color: Color(0xFF006C80),
+                      )
+                    : holiday
+                    ? const Icon(Icons.mail_outline, color: holidayRed)
+                    : null,
+                filled: true,
+                fillColor: skin.inputFill,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const Key('auth-password'),
+              controller: _passwordController,
+              focusNode: _passwordFocus,
+              autofillHints: [
+                signup ? AutofillHints.newPassword : AutofillHints.password,
+              ],
+              enabled: !busy,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+              obscureText: _obscurePassword,
+              keyboardType: TextInputType.visiblePassword,
+              autocorrect: false,
+              enableSuggestions: false,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
+              style: TextStyle(color: skin.text),
+              decoration: InputDecoration(
+                labelText: 'Password',
+                prefixIcon: signup
+                    ? const Icon(
+                        Icons.lock_outline_rounded,
+                        color: Color(0xFF006C80),
+                      )
+                    : holiday
+                    ? const Icon(Icons.lock_outline, color: holidayRed)
+                    : null,
+                hintText: holiday ? 'Enter your password' : null,
+                helperText: signup ? 'Use at least 6 characters.' : null,
+                helperMaxLines: 2,
+                suffixIcon: IconButton(
+                  enableFeedback: false,
+                  tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                  onPressed: busy
+                      ? null
+                      : () => setState(
+                          () => _obscurePassword = !_obscurePassword,
+                        ),
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                  ),
+                ),
+                filled: true,
+                fillColor: skin.inputFill,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+            ),
+            if (signup) ...[
+              const SizedBox(height: 18),
+              KorlixSignupAgeField(
+                ageBand: _signupAgeBand,
+                enabled: !busy,
+                onChanged: (value) => setState(() {
+                  _signupAgeBand = value;
+                  _acceptedSignupPolicies = false;
+                  _parentPermission = false;
+                  _error = null;
+                }),
+              ),
+              const SizedBox(height: 10),
+              const KorlixAgeNotice(),
+              KorlixSignupAcknowledgments(
+                ageBand: _signupAgeBand,
+                acceptedPolicies: _acceptedSignupPolicies,
+                parentPermission: _parentPermission,
+                enabled: !busy,
+                onPoliciesChanged: (value) => setState(() {
+                  _acceptedSignupPolicies = value;
+                  _error = null;
+                }),
+                onParentPermissionChanged: (value) => setState(() {
+                  _parentPermission = value;
+                  _error = null;
+                }),
+              ),
+            ],
+            if (signup)
+              ExpansionTile(
+                key: const Key('signup-plan-options'),
+                tilePadding: EdgeInsets.zero,
+                title: Text(
+                  _signupPlan == 'basic'
+                      ? 'Basic · Free'
+                      : 'Selected plan: ${_signupPlan.toUpperCase()}',
+                ),
+                subtitle: const Text('Compare plans or choose a trial'),
+                children: [
+                  KorlixSignupPlanPicker(
+                    value: _signupPlan,
+                    enabled: !busy,
+                    onChanged: (value) => setState(() => _signupPlan = value),
+                  ),
+                ],
+              ),
+            if (!holiday) ...[if (!signup) forgot, _loginPreferences(context)],
+            if (_preferenceMessage != null)
+              Text(
+                _preferenceMessage!,
+                style: TextStyle(color: skin.mutedText, fontSize: 12),
+              ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: skin.danger, height: 1.4),
+                ),
+              ),
+            ],
+            if (_message != null) ...[
+              const SizedBox(height: 12),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _message!,
+                  style: TextStyle(color: skin.primary, height: 1.4),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton(
+              key: const Key('auth-submit'),
+              onPressed: korlixSoundAction(
+                busy ||
+                        (signup &&
+                            _signupAgeBand == KorlixSignupAgeBand.under16)
+                    ? null
+                    : _submit,
+              ),
+              style: korlixSoundButtonStyle(
+                FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(54),
+                  backgroundColor: holiday ? holidayRed : skin.primary,
+                  foregroundColor: skin.textOnAccent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(holiday ? 32 : 16),
+                  ),
+                ),
+              ),
+              child: _loading
+                  ? SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: skin.textOnAccent,
+                      ),
+                    )
+                  : Text(
+                      signup ? 'Create free account' : 'Sign in',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: korlixSoundAction(
+                busy ? null : () => _chooseAuthMode(signUp: !signup),
+              ),
+              child: Text(
+                signup
+                    ? 'Already have an account? Sign in'
+                    : 'New here? Create account',
+                textAlign: TextAlign.center,
+              ),
+            ),
+            if (holiday) ...[
+              if (!signup) forgot,
+              _loginPreferences(context),
+              accessibility,
+              if (widget.showWelcome)
+                TextButton(
+                  onPressed: busy ? null : backToWelcome,
+                  child: const Text('Back to welcome'),
+                ),
+              const KorlixAgeNotice(),
+            ],
+            const KorlixSignupPolicyLinks(),
+          ],
+        ),
+      ),
+    );
+  }}
 
 class KorlixGeneratedVideoPlayer extends StatefulWidget {
   final String videoUrl;

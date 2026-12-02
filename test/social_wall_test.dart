@@ -195,6 +195,40 @@ void main() {
   });
 
   testWidgets(
+    'developer can remove another member’s post from its wall menu after confirmation',
+    (t) async {
+      final s = WallStore();
+      s.before = (request, data) async {
+        if (request.url.path.endsWith('/topic'))
+          return s.response({
+            'topic': {...s.posts.first, 'can_moderate_wall': true},
+            'items': [],
+          });
+        if (request.url.path.endsWith('/remove_wall_content')) {
+          s.posts.removeAt(0);
+          return s.response({'ok': true});
+        }
+        return null;
+      };
+      await social.mount(t, SocialScreen(client: s.client));
+      await actions.tap(t, feed('explore'));
+      await actions.tap(t, find.text('A new perspective'));
+      await actions.tap(t, find.byTooltip('Wall post options'));
+      await actions.tap(t, find.text('Remove from wall'));
+      expect(find.text('Remove this wall post?'), findsOneWidget);
+      expect(s.calls.any((c) => c['action'] == 'remove_wall_content'), false);
+      await actions.tap(t, find.text('Remove').last);
+      final removed = s.calls.singleWhere(
+        (c) => c['action'] == 'remove_wall_content',
+      );
+      expect(removed['kind'], 'post');
+      expect(removed['confirmed'], true);
+      await t.pumpWidget(const SizedBox());
+      s.revision.dispose();
+    },
+  );
+
+  testWidgets(
     'Wall opens on Following and keeps Explore and My wall distinct',
     (t) async {
       final s = WallStore();

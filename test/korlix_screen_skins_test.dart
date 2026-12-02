@@ -14,8 +14,8 @@ void main() {
     'Pure White has white surfaces and Classic paints an entirely white backdrop',
     () async {
       final palette = korlixSkinPaletteFor('pure_white');
-      expect(korlixThemeIds.length, 13);
-      expect(korlixScreenSkinIds.length, 10);
+      expect(korlixThemeIds.length, 15);
+      expect(korlixScreenSkinIds.length, 13);
       for (final color in [
         palette.backgroundTop,
         palette.backgroundMid,
@@ -164,7 +164,7 @@ void main() {
   );
 
   testWidgets(
-    'all 130 combinations paint and preserve interactive controls and drafts',
+    'all color and skin combinations paint and preserve interactive controls and drafts',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -209,7 +209,7 @@ void main() {
           expect(tester.takeException(), isNull);
         }
       }
-      expect(taps, 130);
+      expect(taps, korlixThemeIds.length * korlixScreenSkinIds.length);
     },
   );
 
