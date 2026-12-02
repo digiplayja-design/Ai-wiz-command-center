@@ -282,7 +282,9 @@ void main() {
       await tester.tap(find.byTooltip('Rose Quartz'));
       await tester.pump();
       expect(selected, 'pink_white');
-      await tester.tap(find.text('KORLIX Midnight · 13 color themes'));
+      await tester.tap(
+        find.text('KORLIX Midnight · ${korlixThemeIds.length} color themes'),
+      );
       expect(previews, 1);
       final targets = tester
           .widgetList<SizedBox>(find.byType(SizedBox))
