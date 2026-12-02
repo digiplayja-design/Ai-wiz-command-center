@@ -654,7 +654,6 @@ class KorlixDeviceStore {
   static Future<void> _load() async {
     kKorlixDeviceId = await loadOrCreateDeviceId();
     kKorlixDeviceLabel = await loadOrCreateDeviceLabel();
-    await korlixInstalledHubBuild();
   }
 
   static Map<String, String> headers() {

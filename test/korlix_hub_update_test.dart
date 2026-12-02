@@ -20,6 +20,18 @@ void main() {
         buildNumber: '151',
         buildSignature: '',
       );
+      await t.pumpWidget(
+        MaterialApp(
+          home: KorlixHubUpdate(
+            baseUrl: 'https://fixture.test',
+            client: MockClient(
+              (_) async => http.Response('{"minimumBuild":0}', 200),
+            ),
+            child: const SizedBox(),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
       await app.KorlixDeviceStore.ensureLoaded();
       final headers = app.KorlixDeviceStore.headers();
       expect(headers['X-Korlix-Hub-Build'], '151');
