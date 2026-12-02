@@ -278,12 +278,14 @@ class _ContactImportState extends State<ContactImport> {
       }
       if (mounted) Navigator.pop(context, {...result, 'source': _source});
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _error = e.toString();
-          if (_merge && e is ContactsException && e.status == 409)
+          if (_merge && e is ContactsException && e.status == 409) {
             _mappingDirty = true;
+          }
         });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
