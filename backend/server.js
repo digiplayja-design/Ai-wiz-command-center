@@ -71,7 +71,7 @@ import { generateSchedulingAI } from './scheduling/ai.mjs';
 import { workforceVoiceInstructions, workforceVoiceSessionGuard } from './workforce/voice.mjs';
 import { registerWorkforce } from './workforce/routes.mjs'; // K138_WORKFORCE
 import {createCrmEmails,registerCrmEmailPublicRoutes} from './contacts_crm/emails.mjs';
-import { hubMinimumBuild } from './hub_update_policy.mjs';
+import { hubMinimumBuild, requireCurrentHubBuild } from './hub_update_policy.mjs';
 import { registerContactsCrm } from './contacts_crm/routes.mjs'; // K137_ENTERPRISE_CONTACTS
 import { registerBookkeeping } from './bookkeeping/routes.mjs';
 import { registerReceiptWiz } from './receipt_wiz/routes.mjs';
@@ -301,6 +301,9 @@ app.use(express.json({
     // K135Z_GATE6H_ZOOM_RAW_BODY_END
   },
 })); // KORLIX_AGENT_EMAIL_RESEND_RAW_BODY_BUILD133
+
+// Match canonical hub auth requests before standalone applications rewrite their routes.
+app.use((req,res,next) => requireCurrentHubBuild(req,res,next));
 
 // Separate namespace fails closed on servers without Messenger support.
 app.use(messengerAuthAlias);
