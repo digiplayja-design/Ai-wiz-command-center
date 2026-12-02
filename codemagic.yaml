@@ -129,6 +129,16 @@ workflows:
         cancel_previous_submissions: false
         release_type: AFTER_APPROVAL
 
+  korlix-ai-holiday-appstore-1208:
+    <<: *korlix_ai_ios_release
+    name: Korlix AI 12.0.8 App Store submission
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: 'release/korlix-holiday-12-0-8'
+          include: true
+
   korlix-ai-ios-testflight:
     <<: *korlix_ai_ios_release
     name: Korlix AI iOS TestFlight Upload
