@@ -111,12 +111,42 @@ class Apple:
             raise Stop(f"Apple group assignment returned HTTP {response.status_code}.")
 
 
-def check(api, assign, wait_minutes, clock=time.monotonic, sleep=time.sleep):
+def report_store(api, version):
+    app = api.read(f"/apps/{APP}")
+    if resource_id(app, "apps") != APP or app["attributes"]["bundleId"] != BUNDLE:
+        raise Stop("Unexpected App Store application.")
+    for item in api.rows(f"/apps/{APP}/appStoreVersions", **{"filter[platform]": "IOS"}):
+        attrs = item["attributes"]
+        state = attrs.get("appVersionState") or attrs.get("appStoreState")
+        if attrs["versionString"] != version and state not in {"READY_FOR_SALE", "READY_FOR_DISTRIBUTION"}:
+            continue
+        version_id = resource_id(item, "appStoreVersions")
+        selected = api.read(f"/appStoreVersions/{version_id}/build")
+        number = selected["attributes"]["version"] if selected else "unassigned"
+        print(f"App Store version {attrs['versionString']}, build {number}, state {state}.", flush=True)
+
+
+def internal_group_for_tester(api, groups, email):
+    matches = []
+    for group in groups:
+        group_id = resource_id(group, "betaGroups")
+        for member in api.rows(f"/betaGroups/{group_id}/betaTesters"):
+            attrs = member["attributes"]
+            if (attrs.get("email") or "").casefold() == email.casefold():
+                state = attrs.get("state") or "unspecified"
+                print(f"Existing internal tester found; Apple tester state: {state}.", flush=True)
+                matches.append(group)
+                break
+    return matches
+
+
+def check(api, assign, wait_minutes, clock=time.monotonic, sleep=time.sleep, *,
+          version=VERSION, number=BUILD_NUMBER, tester_email=None):
     deadline = clock() + wait_minutes * 60
     attempted = None
     filters = {
-        "filter[app]": APP, "filter[version]": BUILD_NUMBER,
-        "filter[preReleaseVersion.version]": VERSION,
+        "filter[app]": APP, "filter[version]": number,
+        "filter[preReleaseVersion.version]": version,
         "filter[preReleaseVersion.platform]": "IOS",
     }
     while True:
@@ -128,7 +158,7 @@ def check(api, assign, wait_minutes, clock=time.monotonic, sleep=time.sleep):
                 raise Stop("Apple returned multiple matching builds.")
             build = resource_id(builds[0], "builds")
             attrs = builds[0]["attributes"]
-            if attrs["version"] != BUILD_NUMBER or attrs["expired"] is not False:
+            if attrs["version"] != number or attrs["expired"] is not False:
                 raise Stop("Build number or expiry check failed.")
             if attrs["processingState"] == "PROCESSING":
                 raise Pending("Apple is processing the exact uploaded build.")
@@ -139,7 +169,7 @@ def check(api, assign, wait_minutes, clock=time.monotonic, sleep=time.sleep):
             if resource_id(app, "apps") != APP or app["attributes"]["bundleId"] != BUNDLE:
                 raise Stop("The build does not belong to the expected app.")
             if (release["type"], release["attributes"]["version"], release["attributes"]["platform"]) != (
-                "preReleaseVersions", VERSION, "IOS"
+                "preReleaseVersions", version, "IOS"
             ):
                 raise Stop("The build does not match the expected iOS version.")
             state = api.read(f"/builds/{build}/buildBetaDetail")["attributes"]["internalBuildState"]
@@ -154,6 +184,8 @@ def check(api, assign, wait_minutes, clock=time.monotonic, sleep=time.sleep):
                              "fields[betaGroups]": "isInternalGroup,publicLinkEnabled,hasAccessToAllBuilds"}
             groups = [g for g in api.rows("/betaGroups", **group_filters)
                       if g["attributes"]["isInternalGroup"] is True]
+            if tester_email:
+                groups = internal_group_for_tester(api, groups, tester_email)
             if len(groups) != 1:
                 raise Stop(f"Expected one existing internal group. Found {len(groups)}.")
             group = resource_id(groups[0], "betaGroups")
@@ -173,6 +205,7 @@ def check(api, assign, wait_minutes, clock=time.monotonic, sleep=time.sleep):
             if not assign:
                 raise Stop("Eligible exact build; a manual internal assignment is needed.")
             attempted = target
+            print(f"Adding existing build {number} to the verified internal group.", flush=True)
             api.add(group, build)
             continue  # Check the actual relationship immediately, even with a zero wait.
         except Pending as pending:
@@ -186,9 +219,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assign", action="store_true", help="Allow one existing internal group assignment")
     parser.add_argument("--wait-minutes", type=int, choices=range(0, 31), default=20, metavar="0..30")
+    parser.add_argument("--version", default=VERSION)
+    parser.add_argument("--build-number", default=BUILD_NUMBER)
+    parser.add_argument("--tester-email", help="Limit assignment to an existing group containing this tester")
+    parser.add_argument("--report-store", action="store_true")
     args = parser.parse_args()
     try:
-        print(check(Apple(), args.assign, args.wait_minutes))
+        api = Apple()
+        if args.report_store:
+            try:
+                report_store(api, args.version)
+            except Stop as exc:
+                print(f"App Store status could not be read: {exc}", flush=True)
+        print(check(api, args.assign, args.wait_minutes, version=args.version,
+                    number=args.build_number, tester_email=args.tester_email))
     except Stop as exc:
         print(str(exc), file=sys.stderr)
         return 1
