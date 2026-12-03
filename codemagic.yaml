@@ -653,12 +653,6 @@ workflows:
     name: Korlix AI 12.0.8 (160) internal TestFlight access
     instance_type: mac_mini_m2
     max_build_duration: 8
-    triggering:
-      events:
-        - push
-      branch_patterns:
-        - pattern: 'qa/korlix-internal-testflight-160-verification'
-          include: true
     integrations:
       app_store_connect: Codemagic Korlix AI
     scripts:
@@ -674,3 +668,56 @@ workflows:
           "$CM_BUILD_DIR/.asc-verify-tools/bin/python" scripts/verify_internal_testflight_148.py \
             --version 12.0.8 --build-number 160 --report-store \
             --tester-email ricardo@korlixdeveloper.com --assign --wait-minutes 2
+
+  korlix-ios-holiday-privacy-access:
+    name: Korlix AI 12.0.8 App Privacy account access
+    instance_type: mac_mini_m2
+    max_build_duration: 5
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: 'qa/korlix-internal-testflight-160-verification'
+          include: true
+    integrations:
+      app_store_connect: Codemagic Korlix AI
+    scripts:
+      - *korlix_hub_ios_metadata_guard
+      - name: Read App Store Connect access for the two Korlix accounts
+        script: |
+          set -euo pipefail
+          python3 -m venv "$CM_BUILD_DIR/.asc-verify-tools"
+          (
+            unset APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_PRIVATE_KEY
+            "$CM_BUILD_DIR/.asc-verify-tools/bin/python" -m pip install --disable-pip-version-check --quiet 'codemagic-cli-tools==0.69.0'
+          )
+          PYTHONPATH="$CM_BUILD_DIR/scripts" "$CM_BUILD_DIR/.asc-verify-tools/bin/python" - <<'PY'
+          from verify_internal_testflight_148 import APP, Apple, Stop
+          
+          api = Apple()
+          allowed_roles = {"ACCOUNT_HOLDER", "ADMIN", "APP_MANAGER"}
+          for account in ("ricardo@korlixdeveloper.com", "support@korlixdeveloper.com"):
+              try:
+                  params = {"filter[username]": account, "fields[users]": "username,roles,allAppsVisible"}
+                  active = [user["attributes"] for user in api.rows("/users", **params)
+                            if user["attributes"]["username"].casefold() == account.casefold()]
+                  if not active:
+                      invites = api.rows("/userInvitations", **{"filter[email]": account,
+                                         "fields[userInvitations]": "email"})
+                      pending = any(item["attributes"]["email"].casefold() == account.casefold() for item in invites)
+                      print(f"{account}: no active team member. Invitation on file: {pending}.")
+                      continue
+                  if len(active) != 1:
+                      print(f"{account}: team record is ambiguous.")
+                      continue
+                  attrs = active[0]
+                  visible = attrs.get("allAppsVisible") is True
+                  if not visible:
+                      members = api.rows("/users", **{**params, "filter[visibleApps]": APP})
+                      visible = any(member["attributes"]["username"].casefold() == account.casefold() for member in members)
+                  roles = attrs.get("roles") or []
+                  eligible = visible and bool(allowed_roles.intersection(roles))
+                  print(f"{account}: active; roles {', '.join(roles)}; Korlix AI access {visible}; can publish App Privacy {eligible}.")
+              except Stop as exc:
+                  print(f"{account}: team access could not be verified. {exc}")
+          PY
