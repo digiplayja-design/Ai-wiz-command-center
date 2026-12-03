@@ -627,6 +627,18 @@ workflows:
           export KORLIX_FLUTTER_ROOT="$(python3 -c 'from pathlib import Path; import shutil; print(Path(shutil.which("flutter")).resolve().parent.parent)')"
           export COPYBOX_PREVIEWS="$CM_BUILD_DIR/.copybox-ui-previews"
           flutter test --no-pub --reporter expanded
+      - name: Verify multipage PDF text on an iPhone simulator
+        script: |
+          set -euo pipefail
+          flutter build ios --simulator --debug --config-only --no-pub
+          simulator_id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime, group in devices.items() if ".iOS-" in runtime
+                     for d in group if d["name"].startswith("iPhone")))')
+          xcodebuild test -quiet -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination "platform=iOS Simulator,id=$simulator_id" -parallel-testing-enabled NO \
+            -only-testing:RunnerTests CODE_SIGNING_ALLOWED=NO
       - name: Configure COPY Box and apply its own provisioning profile
         script: |
           set -euo pipefail

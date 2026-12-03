@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:korlix_copy_box/copybox_document.dart';
 import 'package:korlix_copy_box/copybox_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
@@ -241,6 +242,26 @@ void main() {
       expect(store.load().single.history, ['First snapshot', 'Earlier text']);
       final diskData = jsonDecode(platform.data.values.single as String) as Map;
       expect((diskData['boxes'] as List).single['text'], 'Second snapshot');
+    });
+
+    test('a failed document save can be retried from a second editor', () async {
+      final platform = _ControlledPreferences();
+      SharedPreferencesStorePlatform.instance = platform;
+      final prefs = await SharedPreferences.getInstance();
+      final first = CopyBoxDocumentStore(prefs, 'local');
+      final second = CopyBoxDocumentStore(prefs, 'local');
+      final draft = CopyBoxDocument.example();
+      final failure = expectLater(first.save(draft, original: null), throwsA(isA<CopyBoxDataException>()));
+      final retry = second.save(draft, original: null);
+      await _nextTurn();
+      expect(platform.writes, hasLength(1));
+      platform.writes.first.result.complete(false);
+      await failure;
+      await _nextTurn();
+      expect(platform.writes, hasLength(2));
+      platform.writes.last.result.complete(true);
+      await retry;
+      expect(first.load().single.id, draft.id);
     });
 
     for (final throwError in [false, true]) {

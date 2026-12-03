@@ -24,9 +24,9 @@ final _isoDate = RegExp(
   r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})?$',
 );
 
-String _newId() {
+String newWorkspaceId(String prefix) {
   final bytes = List<int>.generate(16, (_) => _random.nextInt(256));
-  return 'box_${base64Url.encode(bytes).replaceAll('=', '')}';
+  return '${prefix}_${base64Url.encode(bytes).replaceAll('=', '')}';
 }
 
 String _now() => DateTime.now().toUtc().toIso8601String();
@@ -42,7 +42,7 @@ class CopyBoxEntry {
     String? updated,
     List<String>? history,
     this.trashed = false,
-  }) : id = id ?? _newId(),
+  }) : id = id ?? newWorkspaceId('box'),
        updated = updated ?? _now(),
        history = (history ?? const <String>[])
            .take(copyBoxMaxHistory)
@@ -227,7 +227,7 @@ List<CopyBoxEntry> _decode(String raw, {required bool freshIds}) {
       }
       entries.add(
         freshIds
-            ? CopyBoxEntry.fromJson({...entry.toJson(), 'id': _newId()})
+            ? CopyBoxEntry.fromJson({...entry.toJson(), 'id': newWorkspaceId('box')})
             : entry,
       );
     } on CopyBoxDataException catch (error) {

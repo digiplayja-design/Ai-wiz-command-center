@@ -38,6 +38,8 @@ STATES = (
     "02-templates",
     "03-focus-editor",
     "04-dark-workspace",
+    "05-document-editor",
+    "06-document-preview",
 )
 
 

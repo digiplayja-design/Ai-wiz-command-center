@@ -1,7 +1,7 @@
 name: korlix_copy_box
 description: Independent KORLIX writing workspace for ideas, reusable snippets, and focused editing.
 publish_to: none
-version: 1.0.0+2
+version: 1.0.0+3
 
 environment:
   sdk: ^3.13.5
@@ -18,6 +18,7 @@ dependencies:
   cross_file: 0.3.5+4
   package_info_plus: 10.0.0
   url_launcher: 6.3.2
+  web: 1.1.2
 
 dev_dependencies:
   flutter_test:

@@ -15,6 +15,8 @@ import 'copybox_auth_screen.dart';
 import 'copybox_card.dart';
 import 'copybox_dialogs.dart';
 import 'copybox_files.dart';
+import 'copybox_document.dart';
+import 'copybox_documents_screen.dart';
 import 'copybox_store.dart';
 import 'copybox_theme.dart';
 
@@ -1023,6 +1025,24 @@ class _CopyBoxHomeState extends State<CopyBoxHome> with WidgetsBindingObserver {
       ],
     ),
   );
+  Future<void> _openDocuments({bool create = false}) async {
+    final store = CopyBoxDocumentStore(widget.prefs, _store.account);
+    final boxes = _active;
+    final document = create ? CopyBoxDocument.blank() : null;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => document != null
+            ? CopyBoxDocumentEditor(
+                doc: document,
+                store: store,
+                boxes: boxes,
+                existing: false,
+              )
+            : CopyBoxDocumentsScreen(store: store, boxes: boxes),
+      ),
+    );
+  }
+
   List<Widget> _workspace() {
     final visible = _visible, active = _active;
     final folders =
@@ -1033,11 +1053,28 @@ class _CopyBoxHomeState extends State<CopyBoxHome> with WidgetsBindingObserver {
             .toList()
           ..sort();
     return [
-      _heading(
-        'THINK IT. SAVE IT. USE IT.',
-        'Good words.\nAlways within reach.',
-        'Your ideas, replies, and everyday brilliance. All in one place.',
+      Text('Documents & boxes', style: Theme.of(context).textTheme.headlineLarge),
+      const SizedBox(height: 6),
+      const Text('Assemble your boxes into a document, fill shared fields and export a PDF.'),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            icon: const Icon(Icons.note_add_outlined),
+            label: const Text('New document'),
+            onPressed: () => _openDocuments(create: true),
+          ),
+          OutlinedButton.icon(
+            key: const Key('open-documents'),
+            icon: const Icon(Icons.folder_open_outlined),
+            label: const Text('Open documents'),
+            onPressed: _openDocuments,
+          ),
+        ],
       ),
+      const SizedBox(height: 24),
       Wrap(
         alignment: WrapAlignment.spaceBetween,
         spacing: 12,
@@ -1304,7 +1341,7 @@ class _CopyBoxHomeState extends State<CopyBoxHome> with WidgetsBindingObserver {
     _heading(
       'KEEP YOUR WORDS CLOSE',
       'Take your boxes\nwith you.',
-      'A backup lets you move your workspace to another device.',
+      'Export your boxes, folders and history here. Open Documents to export a finished PDF.',
     ),
     if (_working)
       const Padding(

@@ -1,6 +1,10 @@
-Welcome to KORLIX COPY Box.
+Create documents from the writing you already have in your boxes.
 
-Save your ideas in independent colored boxes, find the right words quickly, and keep useful text ready to reuse.
+- Select boxes to become document sections, then change their order.
+- Fill in a name, project or date once and see it throughout the document.
+- Save named drafts on your device. Each draft keeps its own copy of the selected sections.
+- Preview the complete document and export a PDF from your phone or tablet.
+- Try the built-in project brief from Open documents. Document editing and export work without an account.
 
 - Dedicated black-and-white KORLIX app identity.
 - Twelve starter boxes with Add Box, Save All, and Copy All Boxes.

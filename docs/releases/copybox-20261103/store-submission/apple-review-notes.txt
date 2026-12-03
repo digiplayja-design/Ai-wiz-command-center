@@ -1,3 +1,10 @@
+New document workflow for App Review (Guideline 4.3)
+
+1. From Workspace, choose Open documents, then Use a project brief. This works in the local workspace without an account.
+2. Set client to Harbor Studio, project to Website launch, and date to Friday. Move Next steps above Overview. Choose Preview document. Both sections show the same client and project in the order you chose.
+3. Select Export PDF and save the file in Files. Open it to verify the order and filled text. Return to the editor, tap Save, then reopen the named draft from Open documents.
+4. To build a different document, enter text in two workspace boxes. Tap New document, give it a title and choose Add saved boxes. Select the boxes, then add the sections. Saving or exporting a document leaves the source boxes intact.
+
 KORLIX COPY Box is a standalone writing and reusable-text app. Its bundle ID is com.korlixdeveloper.copybox. It uses the existing KORLIX account service for optional AI tools. The app opens directly into the local writing workspace without requiring sign-in.
 
 LOCAL FEATURES

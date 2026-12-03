@@ -264,6 +264,34 @@ void main() {
           profile.size,
           profile.pixelRatio,
         );
+        await _mount(tester, size: profile.size, platform: profile.platform);
+        await tester.ensureVisible(find.byKey(const Key('open-documents')));
+        await tester.tap(find.byKey(const Key('open-documents')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Use a project brief'));
+        await tester.pumpAndSettle();
+        final editorScroll = find.byType(Scrollable).first;
+        for (final entry in const {
+          'client': 'Harbor Studio',
+          'project': 'the fall collection',
+          'date': 'Friday',
+        }.entries) {
+          final field = find.byKey(ValueKey('field:${entry.key}'));
+          await tester.scrollUntilVisible(field, 150, scrollable: editorScroll);
+          await tester.enterText(field, entry.value);
+          await tester.pumpAndSettle();
+        }
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('document-title')), -180, scrollable: editorScroll,
+        );
+        await _capture(tester, 'store-${profile.name}-05-document-editor', profile.size, profile.pixelRatio);
+        final preview = find.text('Preview document');
+        await tester.scrollUntilVisible(preview, 150, scrollable: editorScroll);
+        await tester.tap(preview);
+        await tester.pumpAndSettle();
+        expect(find.text('Harbor Studio is preparing to launch the fall collection.'), findsOneWidget);
+        await _capture(tester, 'store-${profile.name}-06-document-preview', profile.size, profile.pixelRatio);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
       },
