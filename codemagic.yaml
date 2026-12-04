@@ -710,5 +710,28 @@ workflows:
           cd scripts
           python3 - <<'PY'
           from verify_internal_testflight import Apple, report_store
-          report_store(Apple(), '12.0.8')
+          api=Apple()
+          report_store(api, '12.0.8')
+          from urllib.parse import quote, urlsplit
+          from verify_internal_testflight import APP, ROOT, resource_id
+          versions=api.rows('/apps/'+APP+'/appStoreVersions', **{'filter[platform]':'IOS'})
+          holiday=next(item for item in versions if item['attributes']['versionString']=='12.0.8')
+          rel=api.request('GET', ROOT+'/appStoreVersions/'+resource_id(holiday,'appStoreVersions')+'/appStoreVersionPhasedRelease')
+          if rel.status_code==200:
+              phase=rel.json()['data']
+              print('Phased rollout:',phase['attributes'] if phase else 'none')
+          else: print('Phase relationship HTTP',rel.status_code)
+          app_availability=api.read('/apps/'+APP+'/appAvailabilityV2')
+          path='/v2/appAvailabilities/'+quote(app_availability['id'],safe='')+'/territoryAvailabilities'
+          url='https://api.appstoreconnect.apple.com'+path+'?include=territory&limit=200'
+          enabled=[]
+          while url:
+              parts=urlsplit(url)
+              assert parts.scheme=='https' and parts.hostname=='api.appstoreconnect.apple.com' and parts.path==path
+              page=api.request('GET',url)
+              page.raise_for_status()
+              body=page.json()
+              enabled.extend(v['relationships']['territory']['data']['id'] for v in body['data'] if v['attributes']['available'])
+              url=body.get('links',{}).get('next')
+          print('Enabled territories:',len(enabled),','.join(sorted(enabled)))
           PY
