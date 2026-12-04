@@ -168,6 +168,40 @@ workflows:
         submit_to_testflight: false
         submit_to_app_store: false
 
+  korlix-rici-avatar-internal:
+    <<: *korlix_ai_ios_release
+    name: Rici avatar internal TestFlight
+    scripts:
+      - *korlix_hub_ios_metadata_guard
+      - *korlix_hub_ios_tools
+      - *korlix_hub_ios_version
+      - name: Select Rici's internal beta version
+        script: |
+          set -euo pipefail
+          echo 'KORLIX_IOS_VERSION=12.0.9' >> "$CM_ENV"
+          echo 'Try Talk with Rici in Live Convo. Check lip sync and interrupt mid-answer.' > release_notes_en-US.txt
+      - *korlix_hub_ios_checks
+      - *korlix_hub_ios_firebase_config
+      - *korlix_hub_ios_sign
+      - name: Build the internal avatar pilot
+        script: |
+          set -euo pipefail
+          flutter build ipa --release --no-pub --dart-define=KORLIX_RICI_AVATAR_BETA=true \
+            --build-name="$KORLIX_IOS_VERSION" --build-number="$KORLIX_IOS_BUILD_NUMBER" \
+            --export-options-plist="$CM_BUILD_DIR/ios-release-export.plist"
+          mkdir -p artifacts
+          files=(build/ios/ipa/*.ipa)
+          test "${#files[@]}" -eq 1
+          python3 scripts/verify_ios_ipa.py "${files[0]}" --bundle-id com.korlixdeveloper.korlixai \
+            --version "$KORLIX_IOS_VERSION" --build "$KORLIX_IOS_BUILD_NUMBER" --output artifacts/KorlixAI-verification.json
+          unzip -Z1 "${files[0]}" | grep 'flutter_assets/assets/rici_avatar/call.js$' > /dev/null
+          cp "${files[0]}" artifacts/KorlixAI.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
+
   korlix-hub-ios-firebase-validation:
     name: KORLIX AI iOS Firebase configuration validation
     triggering:

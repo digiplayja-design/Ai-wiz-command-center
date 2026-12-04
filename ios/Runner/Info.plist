@@ -98,7 +98,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Find nearby places or attach your current location to a Workforce check-in when you choose to use these tools.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Take photos for creative tools, job records and attendance, or share video during Social calls you join.</string>
+	<string>Take photos for creative tools, job records and attendance, share video during Social calls, or let Rici see camera snapshots when you turn on camera sharing.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose photos and videos for creative tools, Social posts and attachments.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

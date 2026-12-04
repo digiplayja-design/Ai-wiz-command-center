@@ -91,6 +91,7 @@ flutter:
   uses-material-design: true
 
   assets:
+    - assets/rici_avatar/call.js
     - assets/holiday_signin/
     - assets/onboarding/welcome-business-music-v3.wav
     - assets/fieldproof/

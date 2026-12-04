@@ -2,6 +2,7 @@ import AVFoundation
 import MediaPlayer
 import Flutter
 import StoreKit
+import WebKit
 import UIKit
 import UserNotifications
 
@@ -102,6 +103,9 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "KorlixRiciAvatar") {
+      registrar.register(RiciAvatarFactory(), withId: "korlix/rici-avatar-beta")
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "KorlixStoreMeasurement") {
       storeMeasurement = StoreMeasurement(messenger: registrar.messenger())
     }
@@ -585,5 +589,95 @@ private final class KorlixSoundEffects {
     stopAll()
     channel.setMethodCallHandler(nil)
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
+  }
+}
+
+private final class RiciAvatarFactory: NSObject, FlutterPlatformViewFactory {
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol { FlutterStandardMessageCodec.sharedInstance() }
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    return RiciAvatarView(frame: frame, headers: args as? [String: String] ?? [:])
+  }
+}
+
+private final class RiciAvatarView: NSObject, FlutterPlatformView, WKNavigationDelegate, WKUIDelegate {
+  private let page = URL(string: "https://chee-chai-chee-backend.onrender.com/api/live-convo/avatar-beta")!
+  private let web: WKWebView
+  private let container: UIView
+  private let notice = UILabel()
+  private var headers: [String: String]
+  private var verified = false
+
+  init(frame: CGRect, headers: [String: String]) {
+    let permitted = Set(["authorization", "x-korlix-device-id", "x-korlix-device-label", "x-korlix-platform",
+                         "x-korlix-language", "x-korlix-live-convo-voice", "x-korlix-live-convo-accent", "x-korlix-live-convo-agent"])
+    self.headers = headers.filter { permitted.contains($0.key.lowercased()) }
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.allowsInlineMediaPlayback = true
+    config.mediaTypesRequiringUserActionForPlayback = []
+    web = WKWebView(frame: frame, configuration: config)
+    container = UIView(frame: frame)
+    super.init()
+    web.frame = container.bounds
+    web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    container.addSubview(web)
+    notice.frame = container.bounds.insetBy(dx: 24, dy: 12)
+    notice.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    notice.textAlignment = .center
+    notice.numberOfLines = 0
+    notice.text = "Opening Rici…"
+    container.addSubview(notice)
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    web.load(URLRequest(url: page))
+  }
+
+  func view() -> UIView { container }
+
+  func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+               decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url == page ? .allow : .cancel)
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+               decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    let http = response.response as? HTTPURLResponse
+    verified = response.isForMainFrame && http?.url == page && http?.statusCode == 200 &&
+      http?.value(forHTTPHeaderField: "X-Korlix-Avatar-Shell") == "1"
+    if !verified { unavailable() }
+    decisionHandler(verified ? .allow : .cancel)
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard verified, webView.url == page else { unavailable(); return }
+    let key = FlutterDartProject.lookupKey(forAsset: "assets/rici_avatar/call.js")
+    guard let url = Bundle.main.url(forResource: key, withExtension: nil),
+          let code = try? String(contentsOf: url, encoding: .utf8) else { unavailable(); return }
+    webView.callAsyncJavaScript(code + "\nKorlixRiciCall.mount(headers);",
+      arguments: ["headers": headers], in: nil, in: .page) { [weak self] result in
+        switch result {
+        case .success: self?.notice.isHidden = true
+        case .failure: self?.unavailable()
+        }
+      }
+  }
+
+  func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+               initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+               decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+    let valid = verified && frame.isMainFrame && webView.url == page && origin.host == page.host
+    decisionHandler(valid && (type == .microphone || type == .camera) ? .prompt : .deny)
+  }
+
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { unavailable() }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { unavailable() }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { unavailable() }
+  private func unavailable() {
+    notice.text = "Rici’s avatar could not open. Go back to use voice-only Live Convo."
+    notice.isHidden = false
+  }
+  deinit {
+    web.stopLoading()
+    web.setAllMediaPlaybackSuspended(true, completionHandler: nil)
   }
 }

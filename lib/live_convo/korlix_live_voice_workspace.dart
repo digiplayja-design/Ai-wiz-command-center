@@ -652,6 +652,8 @@ extension _LiveVoiceWorkspace on _KorlixLiveConvoCharacterStageState {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (inactive && widget.onOpenAvatar != null)
+                    _controlButton(label: 'Talk with Rici', icon: Icons.video_call_rounded, action: widget.onOpenAvatar),
                   if (inactive)
                     SizedBox(
                       width: 400,

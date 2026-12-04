@@ -61,6 +61,7 @@ class KorlixLiveConvoCharacterStage extends StatefulWidget {
     required this.eventLog,
     required this.rendererReady,
     required this.remoteRenderer,
+    this.onOpenAvatar,
     required this.onStart,
     this.onTogglePause,
     required this.onToggleMute,
@@ -141,6 +142,7 @@ class KorlixLiveConvoCharacterStage extends StatefulWidget {
   final bool rendererReady;
   final rtc.RTCVideoRenderer remoteRenderer;
 
+  final Future<void> Function()? onOpenAvatar;
   final Future<void> Function()? onStart;
   final Future<void> Function()? onTogglePause;
   final Future<void> Function()? onToggleMute;
