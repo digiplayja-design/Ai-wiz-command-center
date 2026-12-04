@@ -3,6 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Video balance shows exact remaining time including the last partial minute', () {
+    expect(formatVideoSeconds(60), '1 video min left');
+    expect(formatVideoSeconds(360), '6 video min left');
+    expect(formatVideoSeconds(900), '15 video min left');
+    expect(formatVideoSeconds(73), '1 min 13 sec left');
+    expect(formatVideoSeconds(41), '41 sec left');
+    expect(formatVideoSeconds(0), '0 video min left');
+  });
+
   testWidgets('Home shows the camera notice and routes one tap to the selected call', (tester) async {
     final calls = <String>[];
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(

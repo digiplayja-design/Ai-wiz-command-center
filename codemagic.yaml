@@ -184,7 +184,7 @@ workflows:
         script: |
           set -euo pipefail
           echo 'KORLIX_IOS_VERSION=12.0.9' >> "$CM_ENV"
-          echo 'Tap the home video banner to start Rici with your camera and microphone, or choose Live Convo Audio.' > release_notes_en-US.txt
+          echo 'Check your remaining Rici video time on the home button. Each month Basic includes 1 video minute, Pro 6, and Ultra Premium 15.' > release_notes_en-US.txt
       - *korlix_hub_ios_checks
       - name: Verify the two Live Convo buttons
         script: |

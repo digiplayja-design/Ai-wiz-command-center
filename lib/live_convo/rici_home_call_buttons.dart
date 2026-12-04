@@ -1,16 +1,79 @@
+import 'dart:async';
+import 'dart:convert';
+import '../auth/korlix_http.dart' as http;
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'rici_avatar_beta.dart';
 
 class RiciHomeCallButtons extends StatefulWidget {
-  const RiciHomeCallButtons({super.key, required this.onVideo, required this.onAudio});
-  final VoidCallback? onVideo;
+  const RiciHomeCallButtons({super.key, required this.onVideo, required this.onAudio, this.balanceUrl, this.headers, this.accountChanges});
+  final Uri? balanceUrl;
+  final Map<String,String> Function()? headers;
+  final Listenable? accountChanges;
+  final FutureOr<void> Function()? onVideo;
   final VoidCallback? onAudio;
   @override
   State<RiciHomeCallButtons> createState() => _RiciHomeCallButtonsState();
 }
 
-class _RiciHomeCallButtonsState extends State<RiciHomeCallButtons> with SingleTickerProviderStateMixin {
+class _RiciHomeCallButtonsState extends State<RiciHomeCallButtons> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  String balance = 'Checking video minutes…';
+  int revision = 0;
+  Timer? retry;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.accountChanges?.addListener(accountChanged);
+    refreshBalance();
+  }
+
+  void accountChanged() {
+    setState(() => balance = 'Checking video minutes…');
+    refreshBalance();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) refreshBalance();
+  }
+
+  Future<void> refreshBalance() async {
+    final url = widget.balanceUrl;
+    if (url == null) return;
+    final version = ++revision;
+    final headers = widget.headers?.call() ?? <String,String>{};
+    final principal = RiciAvatarBeta.principal(headers);
+    retry?.cancel();
+    String label;
+    bool busy = false;
+    try {
+      if (principal.isEmpty) {
+        label = 'Sign in to see video minutes';
+      } else {
+        final response = await http.get(url, headers: headers).timeout(const Duration(seconds: 10));
+        if (response.statusCode != 200) throw StateError('unavailable');
+        final data = jsonDecode(response.body);
+        final seconds = data['remainingSeconds'] as int;
+        busy = data['busy'] == true;
+        label = busy ? 'Video call in progress' : formatVideoSeconds(seconds);
+      }
+    } catch (_) {
+      label = 'Video minutes unavailable';
+    }
+    if (!mounted || version != revision ||
+        principal != RiciAvatarBeta.principal(widget.headers?.call() ?? {})) return;
+    setState(() => balance = label);
+    if (principal.isNotEmpty) {
+      retry = Timer(Duration(seconds: busy ? 5 : 60), refreshBalance);
+    }
+  }
+
+  Future<void> openVideo() async {
+    await widget.onVideo?.call();
+    if (mounted) await refreshBalance();
+  }
+
   late final AnimationController motion =
       AnimationController(vsync: this, duration: const Duration(seconds: 4));
 
@@ -27,6 +90,9 @@ class _RiciHomeCallButtonsState extends State<RiciHomeCallButtons> with SingleTi
 
   @override
   void dispose() {
+    retry?.cancel();
+    widget.accountChanges?.removeListener(accountChanged);
+    WidgetsBinding.instance.removeObserver(this);
     motion.dispose();
     super.dispose();
   }
@@ -39,23 +105,25 @@ class _RiciHomeCallButtonsState extends State<RiciHomeCallButtons> with SingleTi
       const SizedBox(height: 12),
       Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 580),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Semantics(label: 'Live Convo Video Call with Rici, new', button: true,
-            enabled: widget.onVideo != null, onTap: widget.onVideo,
+          Semantics(label: 'Live Convo Video Call with Rici, new. $balance', button: true,
+            enabled: widget.onVideo != null, onTap: widget.onVideo == null ? null : openVideo,
             child: ExcludeSemantics(child: TextButton(
               style: TextButton.styleFrom(padding: EdgeInsets.zero,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17))),
-              onPressed: widget.onVideo,
+              onPressed: widget.onVideo == null ? null : openVideo,
               child: AspectRatio(aspectRatio: 2, child: LayoutBuilder(builder: (context, box) {
                 final width = box.maxWidth;
                 return Stack(children: [
                   Positioned.fill(top: width * .03, child: Image.asset('assets/rici_avatar/frame.webp', fit: BoxFit.fill)),
                   Positioned(left: width * .076, top: width * .10, bottom: width * .07, width: width * .43,
                     child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
-                      child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('LIVE CONVO', style: TextStyle(fontSize: 14, letterSpacing: 2,
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('LIVE CONVO', style: TextStyle(fontSize: 14, letterSpacing: 2,
                           fontWeight: FontWeight.w700, color: Color(0xffffdf99))),
-                        Text('Video Call\nwith Rici', style: TextStyle(fontFamily: 'Georgia', height: 1,
+                        const Text('Video Call\nwith Rici', style: TextStyle(fontFamily: 'Georgia', height: 1,
                           fontSize: 38, color: Color(0xfffff6e5))),
+                        Text(balance, style: const TextStyle(fontSize: 16,
+                          color: Color(0xffffdf99), fontWeight: FontWeight.w600)),
                       ]))),
                   Positioned(top: 0, right: 0, width: width * .16,
                     child: AnimatedBuilder(animation: motion,
@@ -88,4 +156,13 @@ class _RiciHomeCallButtonsState extends State<RiciHomeCallButtons> with SingleTi
         ]))),
     ],
   );
+}
+
+String formatVideoSeconds(int seconds) {
+  final minutes = seconds ~/ 60;
+  final rest = seconds % 60;
+  if (seconds == 0) return '0 video min left';
+  if (minutes == 0) return '$rest sec left';
+  if (rest == 0) return '$minutes video min left';
+  return '$minutes min $rest sec left';
 }

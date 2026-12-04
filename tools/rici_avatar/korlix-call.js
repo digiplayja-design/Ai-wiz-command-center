@@ -50,7 +50,7 @@ export class LiveCall {
         this.ready=true;
         this.ui.controls();this.ui.status(mic?'Listening':'Ready for your message','listening');
         
-        this.timer=setInterval(()=>this.checkUsage(),5000);this.ui.profileReady();
+        this.ui.profileReady();
       };
       this.send(profileEvent(this.profileId));
     };
@@ -60,11 +60,14 @@ export class LiveCall {
     if(this.done)return;
     const r=await fetch(this.base+'/session',{method:'POST',headers:{...this.headers,'Content-Type':'application/sdp'},body:pc.localDescription.sdp,credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(55000)});
     if(!r.ok){const data=await r.json().catch(()=>({}));throw Object.assign(new Error(data.error||'Korlix could not start the call.'),{status:r.status});}
+    if(r.headers.get('X-Korlix-Video-Meter')!=='monthly-v1'){
+      throw new Error('The video minute service is updating. Please try again later.');
+    }
     this.avatarToken=r.headers.get('X-Korlix-Rici-Avatar-Token');
-    this.id=r.headers.get('X-Korlix-Live-Convo-Session-Id');this.started=Date.now();
+    this.id=r.headers.get('X-Korlix-Live-Convo-Session-Id');this.started=null;
     const limit=name=>{const value=r.headers.get('X-Korlix-Live-Convo-'+name);return value==null?Infinity:Number(value);};
     this.seconds=limit('Max-Seconds');this.maxResponses=limit('Max-Responses');
-    if(this.done){await this.report(true);return;}
+    if(this.done){await this.report('end');return;}
     if(!this.id)throw new Error('Korlix did not return a metered session. Please reconnect.');
     await pc.setRemoteDescription({type:'answer',sdp:await r.text()});
   }
@@ -139,21 +142,29 @@ export class LiveCall {
     }
   }
   toggleMic(){if(!this.ready||!this.stream)return;this.muted=!this.muted;this.stream.getAudioTracks().forEach(t=>t.enabled=!this.muted);}
-  async report(ended){
+  async connected(){
+    if(this.done)return;
+    this.started=Date.now();
+    await this.report('connect');
+    if(!this.done)this.timer=setInterval(()=>this.checkUsage(),5000);
+  }
+  async report(action){
     if(!this.id)return;
-    const payload={sessionId:this.id,durationSeconds:Math.max(1,Math.ceil((Date.now()-this.started)/1000)),...this.counts,ended,endReason:ended?'session_ended':undefined};
-    const r=await fetch(this.base+'/usage',{method:'POST',headers:{...this.headers,'Content-Type':'application/json'},body:JSON.stringify(payload),keepalive:ended,credentials:'same-origin',redirect:'error'});
-    if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||'Korlix could not confirm the remaining call allowance.');}
+    const r=await fetch(this.base+'/video/usage',{method:'POST',
+      headers:{...this.headers,'Content-Type':'application/json'},
+      body:JSON.stringify({sessionId:this.id,action}),keepalive:action==='end',
+      credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(10000)});
+    if(!r.ok)throw new Error('Your video session has ended or its minutes could not be confirmed.');
   }
   async checkUsage(){
-    if(this.done||this.reporting)return;
-    if((Date.now()-this.started)/1000>=this.seconds){this.end('Your Korlix time allowance for this call has been reached.');return;}
-    this.reporting=true;try{await this.report(false);}catch(e){this.end(e.message);}finally{this.reporting=false;}
+    if(this.done||this.reporting||!this.started)return;
+    this.reporting=true;
+    try{await this.report('pulse');}catch(e){this.end(e.message);}finally{this.reporting=false;}
   }
   end(reason,expired=false){
     if(this.done)return;this.clearVision();this.done=true;this.ready=false;clearTimeout(this.timeout);clearInterval(this.timer);clearTimeout(this.limitTimer);
     if(this.ctx)this.ctx.onstatechange=null;
     this.dc?.close();this.pc?.close();this.stream?.getTracks().forEach(t=>t.stop());this.player.pause();this.player.srcObject=null;this.player.remove();this.ctx?.close().catch(()=>{});
-    this.report(true).catch(()=>{});this.ui.ended(reason,expired);
+    this.report('end').catch(()=>{});this.ui.ended(reason,expired);
   }
 }

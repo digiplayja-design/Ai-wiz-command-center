@@ -13940,6 +13940,9 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
                 // KORLIX_LIVE_CONVO_HERO_HOME_SLOT_BUILD131_BEGIN
                 if (RiciAvatarBeta.available)
                   RiciHomeCallButtons(
+                    balanceUrl: Uri.parse('$kKorlixBackendBaseUrl/api/live-convo/video/balance'),
+                    headers: _authHeaders,
+                    accountChanges: kKorlixAuthRevision,
                     onVideo: _loading ? null : _openRiciHomeVideo,
                     onAudio: _loading ? null : () => _openLiveConvoAudioTest(startAudioOnOpen: true),
                   )

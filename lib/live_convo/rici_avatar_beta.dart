@@ -30,7 +30,7 @@ class RiciAvatarBeta extends StatefulWidget {
 
   static const notice = 'Video Call turns on your front camera and microphone. '
       'OpenAI receives your voice and camera snapshots. Anam animates Rici from her reply audio. '
-      'You can mute or switch your camera off anytime. Calls use your Live Convo minutes.';
+      'You can mute or switch your camera off anytime. Only connected video time uses your monthly video minutes.';
 
   static Future<void> open(BuildContext context, {required Map<String, String> headers,
       required Listenable? sessionChanges, required bool Function() sameAccount}) async {

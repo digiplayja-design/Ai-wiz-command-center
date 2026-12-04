@@ -77,7 +77,6 @@ async function joinAvatar(current){
   status('Connecting Rici’s face and voice…');
   if(current!==call)return;
   if(!current.avatarToken)throw Error('The avatar beta is unavailable for this account.');
-  deadline=current.started+Math.min(180,current.seconds)*1000;clock=setInterval(tick,250);tick();if(current!==call)return;
   avatar=createClient(current.avatarToken,{disableInputAudio:true,metrics:{disableClientMetrics:true}});
   const provider=avatar;
   const event=name=>new Promise(resolve=>provider.addListener(name,resolve));
@@ -89,6 +88,9 @@ async function joinAvatar(current){
   video.srcObject=new MediaStream([v.getVideoTracks()[0],a.getAudioTracks()[0]]);
   encoder=provider.createAgentAudioInputStream({encoding:'pcm_s16le',sampleRate:current.ctx.sampleRate,channels:1});
   if(current!==call)return;
+  await current.connected();
+  if(current!==call)return;
+  deadline=current.started+Math.min(180,current.seconds)*1000;clock=setInterval(tick,250);tick();if(current!==call)return;
   active=true;ignore=false;current.stream?.getAudioTracks().forEach(t=>t.enabled=true);
   if(camera.stream)current.shareFrame();
   void sound();controls();status('Rici is listening. Ask her “How are you?”');
@@ -97,7 +99,7 @@ async function start(){
   if(call||ending)return;
   if(!navigator.mediaDevices?.getUserMedia||!window.AudioWorkletNode){status('Open the private page in Safari or Chrome with microphone access.');return;}
   el('log').replaceChildren();video.muted=true;
-  const current=new LiveCall('/api/live-convo',{...headers,'x-korlix-rici-avatar':'1'},{output:capture,attachCamera:stream=>camera.start(stream),frame:max=>camera.snapshot(max),frameSeen:()=>cameraNote('Camera on · Rici received your latest snapshot.'),cameraError:disableCamera,profileReady:()=>joinAvatar(current).catch(err=>{if(current===call)finish(err.message);}),
+  const current=new LiveCall('/api/live-convo',{...headers,'x-korlix-rici-avatar':'1','x-korlix-video-meter':'monthly-v1'},{output:capture,attachCamera:stream=>camera.start(stream),frame:max=>camera.snapshot(max),frameSeen:()=>cameraNote('Camera on · Rici received your latest snapshot.'),cameraError:disableCamera,profileReady:()=>joinAvatar(current).catch(err=>{if(current===call)finish(err.message);}),
     line:rows,controls,note:msg=>{if(active)status(msg);},status:msg=>{if(active)status(msg);},
     listening:interrupt,replyStarted:()=>{ignore=false;},replyStopped:type=>{if(active&&type==='output_audio_buffer.cleared')interrupt();},
     ended:msg=>{if(call===current)finish(msg);}});
