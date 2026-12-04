@@ -9338,7 +9338,7 @@ app.get('/api/live-convo/video/balance', async (req,res) => {
   res.set('Cache-Control','private, no-store');
   try {
     const user = await requireUser(req);
-    assertRiciPilotAccess(user);
+    await assertRiciPilotAccess(user, process.env, supabaseAdmin);
     const profile = await getOrCreateProfile(user);
     res.json(await riciVideoMeter(user, 'balance', null, korlixLiveConvoBuild129Tier(profile.tier)));
   } catch (error) {
@@ -9558,7 +9558,7 @@ app.use("/api/live-convo/session", async (req, res, next) => {
     let result;
 
     if (req.get('x-korlix-rici-avatar') === '1' && req.get('x-korlix-video-meter') === 'monthly-v1') {
-      assertRiciPilotAccess(user);
+      await assertRiciPilotAccess(user, process.env, supabaseAdmin);
       const tier = korlixLiveConvoBuild129Tier(profile.tier);
       const reservation = await riciVideoMeter(user, 'reserve', null, tier);
       korlixLiveConvoBuild129ExposeHeaders(res, {...reservation, maxResponses: 30});
@@ -9872,7 +9872,7 @@ app.post(
       // Opt-in on the internal avatar build. The normal voice-only path never calls Anam.
       const avatarToken = req.get("x-korlix-rici-avatar") === "1"
         ? await createRiciAvatarToken({
-            user,
+            user, database: supabaseAdmin,
             maxSeconds: Number(res.get("X-Korlix-Live-Convo-Max-Seconds"))
           })
         : null;
