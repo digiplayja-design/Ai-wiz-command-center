@@ -25,8 +25,8 @@ class RiciAvatarBeta extends StatefulWidget {
     return header;
   }
 
-  static bool get available => const bool.fromEnvironment('KORLIX_RICI_AVATAR_BETA') &&
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  static bool get available => !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android);
 
   static const notice = 'Video Call turns on your front camera and microphone. '
       'OpenAI receives your voice and camera snapshots. Anam animates Rici from her reply audio. '
@@ -74,7 +74,10 @@ class _RiciAvatarBetaState extends State<RiciAvatarBeta> {
     appBar: AppBar(title: const Text('Talk with Rici')),
     body: SafeArea(child: signedOut
         ? const Center(child: Text('Your Korlix sign-in changed. Close the call to continue.'))
-        : UiKitView(viewType: 'korlix/rici-avatar-beta',
+        : defaultTargetPlatform == TargetPlatform.android
+            ? AndroidView(viewType: 'korlix/rici-avatar-beta', creationParams: widget.headers,
+                creationParamsCodec: const StandardMessageCodec())
+            : UiKitView(viewType: 'korlix/rici-avatar-beta',
             creationParams: widget.headers, creationParamsCodec: const StandardMessageCodec())),
   );
 }

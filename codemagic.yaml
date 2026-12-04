@@ -690,3 +690,20 @@ workflows:
       - apps/receipt_wiz/build/app/outputs/flutter-apk/app-debug.apk
       - apps/receipt_wiz/build/ios/iphonesimulator/ReceiptWiz-Simulator.zip
       - /tmp/xcodebuild_logs/*.log
+
+  prepare-rici-store-draft:
+    name: Prepare Rici App Store draft
+    instance_type: mac_mini_m2
+    max_build_duration: 10
+    integrations:
+      app_store_connect: Codemagic Korlix AI
+    triggering:
+      events: [push]
+      branch_patterns:
+        - pattern: release/rici-video-stores
+          include: true
+    scripts:
+      - *korlix_hub_ios_metadata_guard
+      - *korlix_hub_ios_tools
+      - name: Attach the existing Rici build to the App Store draft
+        script: python3 scripts/prepare_rici_store_draft.py

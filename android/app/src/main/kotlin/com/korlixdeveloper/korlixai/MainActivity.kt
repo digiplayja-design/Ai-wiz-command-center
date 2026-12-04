@@ -19,6 +19,7 @@ import java.io.File
 class MainActivity: FlutterActivity() {
     private var soundEffects: KorlixSoundEffects? = null
     private var socialCalls: MethodChannel? = null
+    private var avatarViews: RiciAvatarFactory? = null
     private var foreground = false
     private val callKinds = mutableMapOf<String, String>()
     private val pendingCalls = mutableMapOf<String, MethodChannel.Result>()
@@ -94,6 +95,9 @@ class MainActivity: FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val avatars = RiciAvatarFactory(this)
+        avatarViews = avatars
+        flutterEngine.platformViewsController.registry.registerViewFactory("korlix/rici-avatar-beta", avatars)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "korlix/store_measurement")
             .setMethodCallHandler { call, result -> StoreMeasurement.handle(applicationContext, call, result) }
         socialNative = KorlixSocialNativeChannel(this,
@@ -166,6 +170,7 @@ class MainActivity: FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (avatarViews?.onPermissionResult(requestCode) == true) return
         if (socialNative?.onPermissionResult(requestCode, grantResults) == true) return
         if (requestCode != 4817) return
         val id = notificationPermissionCall ?: return
@@ -178,7 +183,14 @@ class MainActivity: FlutterActivity() {
         }
     }
 
+    override fun onStop() {
+        avatarViews?.stopCall()
+        super.onStop()
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        avatarViews?.stopCall()
+        avatarViews = null
         socialNative?.close()
         socialNative = null
         pendingStoreReview?.let { finishStoreReview(it, false) }
