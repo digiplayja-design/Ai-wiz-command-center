@@ -1,5 +1,5 @@
 /** Mint a short-lived avatar token only for a signed-in, allowlisted beta tester. */
-export async function createRiciAvatarToken({user, maxSeconds, env = process.env, request = fetch}) {
+export function assertRiciPilotAccess(user, env = process.env) {
   const testers = new Set((env.RICI_AVATAR_BETA_EMAILS || '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean));
   if (!user?.id || !user.email_confirmed_at || !testers.has(String(user.email || '').toLowerCase())) {
     throw Object.assign(new Error('This account does not have access to the Rici avatar beta.'), {statusCode: 403});
@@ -7,6 +7,9 @@ export async function createRiciAvatarToken({user, maxSeconds, env = process.env
   if (!env.RICI_AVATAR_BETA_KEY || !env.RICI_AVATAR_BETA_ID) {
     throw Object.assign(new Error('The Rici avatar pilot is currently closed.'), {statusCode: 503});
   }
+}
+export async function createRiciAvatarToken({user, maxSeconds, env = process.env, request = fetch}) {
+  assertRiciPilotAccess(user, env);
   if (!Number.isFinite(maxSeconds) || maxSeconds < 1) {
     throw Object.assign(new Error('There is no call time available.'), {statusCode: 403});
   }

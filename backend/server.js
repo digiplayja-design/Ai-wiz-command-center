@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { createRiciAvatarToken } from "./rici_avatar_beta.mjs";
+import { assertRiciPilotAccess, createRiciAvatarToken } from "./rici_avatar_beta.mjs";
 import {brainRuntimeContext} from './brain_voice/context.mjs';
 import {analyzeAgentSpreadsheet, isAgentSpreadsheetFile} from './agent_spreadsheet_memory.mjs';
 import {createBrainBilling} from './brain_voice/billing/routes.mjs';
@@ -9323,6 +9323,42 @@ app.get(
   }
 );
 
+async function riciVideoMeter(user, action, sessionId = null, tier = '') {
+  const {data, error} = await supabaseAdmin.rpc("korlix_rici_video_meter", {
+    p_user: user.id, p_action: action, p_tier: tier, p_call: sessionId,
+  });
+  if (error || !data) throw makeHttpError('Rici video minutes are temporarily unavailable.', 503);
+  if (data.error === 'active_call') throw makeHttpError('Another video call is open on this account.', 409);
+  if (data.error === 'no_minutes') throw makeHttpError('Your included video minutes have been used for this month.', 429);
+  if (data.error) throw makeHttpError('This video call is no longer available.', 409);
+  return data;
+}
+
+app.get('/api/live-convo/video/balance', async (req,res) => {
+  res.set('Cache-Control','private, no-store');
+  try {
+    const user = await requireUser(req);
+    assertRiciPilotAccess(user);
+    const profile = await getOrCreateProfile(user);
+    res.json(await riciVideoMeter(user, 'balance', null, korlixLiveConvoBuild129Tier(profile.tier)));
+  } catch (error) {
+    res.status(korlixLiveConvoErrorStatusV1(error)).json({error:getKorlixUserFacingError(error)});
+  }
+});
+app.post('/api/live-convo/video/usage', async (req,res) => {
+  try {
+    const user = await requireUser(req);
+    const {action,sessionId} = req.body || {};
+    if (!['connect','pulse','end'].includes(action) || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId || '')) {
+      return res.status(400).json({error:'Invalid video session.'});
+    }
+    const result = await riciVideoMeter(user,action,sessionId);
+    res.status(result.closed && action !== 'end' ? 409 : 200).json(result);
+  } catch (error) {
+    res.status(korlixLiveConvoErrorStatusV1(error)).json({error:getKorlixUserFacingError(error)});
+  }
+});
+
 app.get("/api/live-convo/usage", async (req, res) => {
   try {
     if (!supabaseAdmin) {
@@ -9520,6 +9556,18 @@ app.use("/api/live-convo/session", async (req, res, next) => {
     const entitlement = korlixLiveConvoBuild131EntitlementForUser(user);
     const profile = await getOrCreateProfile(user);
     let result;
+
+    if (req.get('x-korlix-rici-avatar') === '1' && req.get('x-korlix-video-meter') === 'monthly-v1') {
+      assertRiciPilotAccess(user);
+      const tier = korlixLiveConvoBuild129Tier(profile.tier);
+      const reservation = await riciVideoMeter(user, 'reserve', null, tier);
+      korlixLiveConvoBuild129ExposeHeaders(res, {...reservation, maxResponses: 30});
+      res.set('X-Korlix-Video-Meter', 'monthly-v1');
+      const release = () => { void riciVideoMeter(user,'end',reservation.sessionId).catch(() => {}); };
+      res.once('finish', () => { if (res.statusCode >= 400) release(); });
+      res.once('close', () => { if (!res.writableFinished) release(); });
+      return next();
+    }
 
     // Respect the existing server-owned developer grant without minting minutes.
     // Environment-only legacy access still uses the Brain ledger for Live.
