@@ -1,3 +1,4 @@
+import { createRiciAvatarToken } from "./rici_avatar_beta.mjs";
 import {brainRuntimeContext} from './brain_voice/context.mjs';
 import {analyzeAgentSpreadsheet, isAgentSpreadsheetFile} from './agent_spreadsheet_memory.mjs';
 import {createBrainBilling} from './brain_voice/billing/routes.mjs';
@@ -9693,6 +9694,18 @@ app.post('/api/brain-voice/timing', korlixLiveConvoAgentRouteV1(
   },
 ));
 
+// The signed iOS beta supplies its own UI. Serve a dedicated HTTPS origin document for WebRTC.
+app.get("/api/live-convo/avatar-beta", (_req, res) => {
+  res.set({
+    "Cache-Control": "no-store",
+    "X-Korlix-Avatar-Shell": "1",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(self), microphone=(self)",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'self' blob:; worker-src 'self' blob:; media-src blob:; connect-src 'self' https://*.anam.ai wss://*.anam.ai; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+  }).type("html").send('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Talk with Rici</title><body></body>');
+});
+
 app.get("/api/live-convo/health", (req, res) => {
   return res.json({
     ok: true,
@@ -9799,16 +9812,21 @@ app.post(
       const form = new FormData();
 
       form.set("sdp", sdpOffer);
-      form.set(
-        "session",
-        JSON.stringify(
-          korlixLiveConvoSessionConfigV1(req)
-        )
-      );
-
       const safetyIdentifier =
         await korlixLiveConvoSafetyIdentifierV1(user.id);
 
+      // Opt-in on the internal avatar build. The normal voice-only path never calls Anam.
+      const avatarToken = req.get("x-korlix-rici-avatar") === "1"
+        ? await createRiciAvatarToken({
+            user,
+            maxSeconds: Number(res.get("X-Korlix-Live-Convo-Max-Seconds"))
+          })
+        : null;
+      const sessionConfig = korlixLiveConvoSessionConfigV1(req);
+      if (avatarToken && process.env.RICI_AVATAR_BETA_PROFILE) {
+        sessionConfig.instructions += "\n" + process.env.RICI_AVATAR_BETA_PROFILE;
+      }
+      form.set("session", JSON.stringify(sessionConfig));
       const providerResponse = await fetch(
         "https://api.openai.com/v1/realtime/calls",
         {
@@ -9862,6 +9880,10 @@ app.post(
         res.set('X-Korlix-Brain-Reasoning', profile.effort);
       }
       autoEmailVoiceBridge.started(req,res,providerResponse);
+      if (avatarToken) {
+        res.set("Cache-Control", "private, no-store");
+        res.set("X-Korlix-Rici-Avatar-Token", avatarToken);
+      }
       res.status(200);
       res.set("Content-Type", "application/sdp");
       return res.send(providerBody);
