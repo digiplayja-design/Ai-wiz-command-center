@@ -171,6 +171,11 @@ workflows:
   korlix-rici-avatar-internal:
     <<: *korlix_ai_ios_release
     name: Rici avatar internal TestFlight
+    triggering:
+      events: [push]
+      branch_patterns:
+        - pattern: beta/rici-avatar-ios
+          include: true
     scripts:
       - *korlix_hub_ios_metadata_guard
       - *korlix_hub_ios_tools
@@ -201,6 +206,12 @@ workflows:
         auth: integration
         submit_to_testflight: false
         submit_to_app_store: false
+      scripts:
+        - name: Verify the build is available to internal testers
+          script: |
+            set -euo pipefail
+            "$CM_BUILD_DIR/.ios-release-tools/bin/python" scripts/verify_internal_testflight.py \
+              --version "$KORLIX_IOS_VERSION" --build-number "$KORLIX_IOS_BUILD_NUMBER" --assign --wait-minutes 25
 
   korlix-hub-ios-firebase-validation:
     name: KORLIX AI iOS Firebase configuration validation

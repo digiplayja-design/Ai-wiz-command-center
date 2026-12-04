@@ -651,7 +651,10 @@ private final class RiciAvatarView: NSObject, FlutterPlatformView, WKNavigationD
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard verified, webView.url == page else { unavailable(); return }
     let key = FlutterDartProject.lookupKey(forAsset: "assets/rici_avatar/call.js")
-    guard let url = Bundle.main.url(forResource: key, withExtension: nil),
+    let framework = Bundle.main.bundleURL.appendingPathComponent("Frameworks/App.framework")
+    let asset = Bundle.main.url(forResource: key, withExtension: nil) ??
+      Bundle(url: framework)?.url(forResource: "flutter_assets/assets/rici_avatar/call.js", withExtension: nil)
+    guard let url = asset,
           let code = try? String(contentsOf: url, encoding: .utf8) else { unavailable(); return }
     webView.callAsyncJavaScript(code + "\nKorlixRiciCall.mount(headers);",
       arguments: ["headers": headers], in: nil, in: .page) { [weak self] result in
