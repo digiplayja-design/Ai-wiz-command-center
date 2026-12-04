@@ -690,3 +690,25 @@ workflows:
       - apps/receipt_wiz/build/app/outputs/flutter-apk/app-debug.apk
       - apps/receipt_wiz/build/ios/iphonesimulator/ReceiptWiz-Simulator.zip
       - /tmp/xcodebuild_logs/*.log
+
+  holiday-production-record:
+    name: Read holiday App Store production record
+    instance_type: mac_mini_m2
+    max_build_duration: 10
+    integrations:
+      app_store_connect: Codemagic Korlix AI
+    triggering:
+      events: [push]
+      branch_patterns:
+        - pattern: qa/holiday-production-record
+          include: true
+    scripts:
+      - *korlix_hub_ios_metadata_guard
+      - *korlix_hub_ios_tools
+      - name: Read public and holiday iOS versions and attached builds
+        script: |
+          cd scripts
+          python3 - <<'PY'
+          from verify_internal_testflight import Apple, report_store
+          report_store(Apple(), '12.0.8')
+          PY
