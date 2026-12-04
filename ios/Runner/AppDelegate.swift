@@ -606,6 +606,7 @@ private final class RiciAvatarView: NSObject, FlutterPlatformView, WKNavigationD
   private let notice = UILabel()
   private var headers: [String: String]
   private var verified = false
+  private var firstMount = true
 
   init(frame: CGRect, headers: [String: String]) {
     let permitted = Set(["authorization", "x-korlix-device-id", "x-korlix-device-label", "x-korlix-platform",
@@ -656,8 +657,10 @@ private final class RiciAvatarView: NSObject, FlutterPlatformView, WKNavigationD
       Bundle(url: framework)?.url(forResource: "flutter_assets/assets/rici_avatar/call.js", withExtension: nil)
     guard let url = asset,
           let code = try? String(contentsOf: url, encoding: .utf8) else { unavailable(); return }
-    webView.callAsyncJavaScript(code + "\nKorlixRiciCall.mount(headers);",
-      arguments: ["headers": headers], in: nil, in: .page) { [weak self] result in
+    let autoStart = firstMount
+    firstMount = false
+    webView.callAsyncJavaScript(code + "\nKorlixRiciCall.mount(headers, autoStart);",
+      arguments: ["headers": headers, "autoStart": autoStart], in: nil, in: .page) { [weak self] result in
         switch result {
         case .success: self?.notice.isHidden = true
         case .failure: self?.unavailable()
@@ -669,7 +672,23 @@ private final class RiciAvatarView: NSObject, FlutterPlatformView, WKNavigationD
                initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                decisionHandler: @escaping (WKPermissionDecision) -> Void) {
     let valid = verified && frame.isMainFrame && webView.url == page && origin.host == page.host
-    decisionHandler(valid && (type == .microphone || type == .camera) ? .prompt : .deny)
+    guard valid, origin.protocol == "https", (origin.port == 0 || origin.port == 443) else {
+      decisionHandler(.deny)
+      return
+    }
+    let media: [AVMediaType]
+    switch type {
+    case .cameraAndMicrophone: media = [.video, .audio]
+    case .camera: media = [.video]
+    case .microphone: media = [.audio]
+    @unknown default: decisionHandler(.deny); return
+    }
+    let permissions = media.map { AVCaptureDevice.authorizationStatus(for: $0) }
+    if permissions.contains(.denied) || permissions.contains(.restricted) {
+      decisionHandler(.deny)
+    } else {
+      decisionHandler(permissions.allSatisfy { $0 == .authorized } ? .grant : .prompt)
+    }
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { unavailable() }
@@ -680,6 +699,9 @@ private final class RiciAvatarView: NSObject, FlutterPlatformView, WKNavigationD
     notice.isHidden = false
   }
   deinit {
+    web.evaluateJavaScript("window.dispatchEvent(new Event('pagehide'))", completionHandler: nil)
+    web.setMicrophoneCaptureState(.none, completionHandler: nil)
+    web.setCameraCaptureState(.none, completionHandler: nil)
     web.stopLoading()
     web.setAllMediaPlaybackSuspended(true, completionHandler: nil)
   }

@@ -173,6 +173,9 @@ import 'logo_studio/logo_screen.dart';
 import 'image_to_video/image_to_video_screen.dart';
 
 import 'live_convo/korlix_live_convo_test_screen.dart';
+import 'live_convo/rici_avatar_beta.dart';
+import 'live_convo/rici_home_call_buttons.dart';
+import 'live_convo/korlix_live_convo_voice_profile.dart';
 
 import 'billing/korlix_apple_billing.dart';
 import 'billing/web_billing_screen.dart';
@@ -13597,17 +13600,39 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
   SchedulingClient? _schedulingVoiceClient;
   SchedulingVoiceController? _schedulingVoice;
 
-  Future<void> _openLiveConvoAudioTest({bool schedulingMode = false}) async {
-    if (_liveConvoOpening) return;
+  Future<void> _openRiciHomeVideo() async {
+    if (_liveConvoOpening || !RiciAvatarBeta.available) return;
     _liveConvoOpening = true;
     try {
-      await _openLiveConvoSession(schedulingMode: schedulingMode);
+      final token = kKorlixAccessToken;
+      if (token == null || token.isEmpty) {
+        await _showKorlixNotice(title: 'Sign in required', message: 'Sign in to call Rici.');
+        return;
+      }
+      final principal = RiciAvatarBeta.principal(_authHeaders());
+      bool sameAccount() => mounted && principal.isNotEmpty && RiciAvatarBeta.principal(_authHeaders()) == principal;
+      final voice = await KorlixLiveConvoVoicePreferences.load();
+      if (!mounted || !sameAccount()) return;
+      await RiciAvatarBeta.open(context, headers: {
+        ..._authHeaders(), 'x-korlix-language': _t.label, 'x-korlix-live-convo-agent': 'general',
+        'x-korlix-live-convo-voice': voice.voiceId, 'x-korlix-live-convo-accent': voice.accentId,
+      }, sessionChanges: kKorlixAuthRevision, sameAccount: sameAccount);
     } finally {
       _liveConvoOpening = false;
     }
   }
 
-  Future<void> _openLiveConvoSession({required bool schedulingMode}) async {
+  Future<void> _openLiveConvoAudioTest({bool schedulingMode = false, bool startAudioOnOpen = false}) async {
+    if (_liveConvoOpening) return;
+    _liveConvoOpening = true;
+    try {
+      await _openLiveConvoSession(schedulingMode: schedulingMode, startAudioOnOpen: startAudioOnOpen);
+    } finally {
+      _liveConvoOpening = false;
+    }
+  }
+
+  Future<void> _openLiveConvoSession({required bool schedulingMode, required bool startAudioOnOpen}) async {
     // KORLIX_AI_CONSENT_GATE_BUILD131_V1_LIVE_CONVO_BEGIN
     final korlixThirdPartyAiConsentGranted =
         await ensureKorlixThirdPartyAiConsent(
@@ -13661,6 +13686,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
           builder: (context) => KorlixLiveConvoTestScreen(
             schedulingVoice: schedulingVoice,
             schedulingMode: schedulingMode,
+            startAudioOnOpen: startAudioOnOpen,
             sessionChanges: kKorlixAuthRevision,
             backendBaseUrl: kKorlixBackendBaseUrl,
             headersBuilder: _authHeaders,
@@ -13912,9 +13938,13 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
                 SizedBox(height: 12),
 
                 // KORLIX_LIVE_CONVO_HERO_HOME_SLOT_BUILD131_BEGIN
-                KorlixLiveConvoButton(
-                  onPressed: _loading ? null : _openLiveConvoAudioTest,
-                ),
+                if (RiciAvatarBeta.available)
+                  RiciHomeCallButtons(
+                    onVideo: _loading ? null : _openRiciHomeVideo,
+                    onAudio: _loading ? null : () => _openLiveConvoAudioTest(startAudioOnOpen: true),
+                  )
+                else
+                  KorlixLiveConvoButton(onPressed: _loading ? null : _openLiveConvoAudioTest),
                 const SizedBox(height: 14),
                 // KORLIX_LIVE_CONVO_HERO_HOME_SLOT_BUILD131_END
                 KorlixActionSection(

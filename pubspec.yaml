@@ -92,6 +92,8 @@ flutter:
 
   assets:
     - assets/rici_avatar/call.js
+    - assets/rici_avatar/frame.webp
+    - assets/rici_avatar/star.webp
     - assets/holiday_signin/
     - assets/onboarding/welcome-business-music-v3.wav
     - assets/fieldproof/

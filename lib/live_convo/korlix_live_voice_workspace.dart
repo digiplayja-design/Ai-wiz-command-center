@@ -638,7 +638,9 @@ extension _LiveVoiceWorkspace on _KorlixLiveConvoCharacterStageState {
         ? 'Allow microphone access when your browser asks.'
         : widget.connected
         ? 'Mute keeps the call open. Pause closes the voice connection.'
-        : 'Your microphone turns on only after you start.';
+        : widget.onOpenAvatar != null
+            ? 'Video starts your mic and camera. OpenAI receives voice and snapshots; Anam animates Rici’s reply.'
+            : 'Your microphone turns on only after you start.';
     return Material(
       color: _surface,
       child: SafeArea(

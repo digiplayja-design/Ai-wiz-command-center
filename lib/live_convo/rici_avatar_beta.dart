@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import '../privacy/korlix_third_party_ai_consent.dart';
 import 'package:flutter/services.dart';
 
 class RiciAvatarBeta extends StatefulWidget {
@@ -6,6 +9,42 @@ class RiciAvatarBeta extends StatefulWidget {
   final Map<String, String> headers;
   final Listenable? sessionChanges;
   final bool Function() sameAccount;
+
+  static String principal(Map<String, String> headers) {
+    String header = '';
+    try {
+      for (final entry in headers.entries) {
+        if (entry.key.toLowerCase() == 'authorization') header = entry.value.trim();
+      }
+      final payload = header.split(' ').last.split('.')[1];
+      final claims = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(payload))));
+      final scope = [claims['iss'], claims['sub'], claims['session_id']];
+      if (scope.every((value) => value is String && value.isNotEmpty)) return jsonEncode(scope);
+    } catch (_) { /* Fail closed; never log authentication material. */ }
+    // UI binding only; the backend still verifies all authentication.
+    return header;
+  }
+
+  static bool get available => const bool.fromEnvironment('KORLIX_RICI_AVATAR_BETA') &&
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  static const notice = 'Video Call turns on your front camera and microphone. '
+      'OpenAI receives your voice and camera snapshots. Anam animates Rici from her reply audio. '
+      'You can mute or switch your camera off anytime. Calls use your Live Convo minutes.';
+
+  static Future<void> open(BuildContext context, {required Map<String, String> headers,
+      required Listenable? sessionChanges, required bool Function() sameAccount}) async {
+    if (!available || !sameAccount()) return;
+    final accepted = await ensureKorlixThirdPartyAiConsent(
+      context: context, featureName: 'Video Call with Rici',
+      providers: const {KorlixThirdPartyAiProvider.openAi, KorlixThirdPartyAiProvider.anam},
+      dataCategories: const {KorlixThirdPartyAiDataCategory.voiceAudioAndTranscripts,
+        KorlixThirdPartyAiDataCategory.imagesAndPhotos, KorlixThirdPartyAiDataCategory.agentTrainingAndMemory},
+    );
+    if (!accepted || !context.mounted || !sameAccount()) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+      RiciAvatarBeta(headers: headers, sessionChanges: sessionChanges, sameAccount: sameAccount)));
+  }
 
   @override
   State<RiciAvatarBeta> createState() => _RiciAvatarBetaState();

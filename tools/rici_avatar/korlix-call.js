@@ -6,7 +6,7 @@ export class LiveCall {
     this.cameraRequests=new Map();this.seen=new Set(); this.counts={responseCount:0,totalTokens:0,inputTokens:0,outputTokens:0,inputAudioTokens:0,outputAudioTokens:0,transcriptionTokens:0,imageTokens:0};
     this.player=document.createElement('audio');this.player.autoplay=true;this.player.muted=true;this.player.setAttribute('playsinline','');this.player.hidden=true;document.body.append(this.player);
   }
-  async start(mic) {
+  async start(mic, withCamera = false) {
     if(!window.RTCPeerConnection)throw new Error('This browser cannot start a live call. Open the preview in Safari or Chrome.');
     const Audio=window.AudioContext||window.webkitAudioContext;const ctx=new Audio({latencyHint:'interactive'});this.ctx=ctx;ctx.resume().catch(()=>{});
     const processorUrl=URL.createObjectURL(new Blob([processorSource],{type:'application/javascript'}));
@@ -25,9 +25,19 @@ export class LiveCall {
       if(pc.connectionState==='failed')this.end('The call disconnected. Start another call to reconnect.');
     };
     if(mic){
-      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-      if(this.done){stream.getTracks().forEach(track=>track.stop());return;}
-      this.stream=stream;for(const track of stream.getTracks()){track.enabled=false;pc.addTrack(track,stream);}
+      const media=await navigator.mediaDevices.getUserMedia({
+        audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},
+        video:withCamera ? {facingMode:{ideal:'user'},width:{ideal:640},height:{ideal:480}} : false,
+      });
+      if(this.done){media.getTracks().forEach(track=>track.stop());return;}
+      const stream=new MediaStream(media.getAudioTracks());
+      this.stream=stream;
+      if(withCamera){
+        const videoOnly=new MediaStream(media.getVideoTracks());
+        await this.ui.attachCamera(videoOnly);
+        if(this.done)return;
+      }
+      for(const track of stream.getAudioTracks()){track.enabled=false;pc.addTrack(track,stream);}
       stream.getAudioTracks()[0].onended=()=>{if(!this.done){this.muted=true;this.ui.controls();this.ui.note('The microphone disconnected. Reconnect your microphone.');}};
     }else pc.addTransceiver('audio',{direction:'recvonly'});
     const dc=this.dc=pc.createDataChannel('oai-events');

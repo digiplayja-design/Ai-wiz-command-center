@@ -2,7 +2,7 @@ import {CallCamera} from './camera.js';
 import markup from './ui.html';
 import {createClient,AnamEvent} from '@anam-ai/js-sdk';
 import {LiveCall} from './korlix-call.js';
-export function mount(headers){
+export function mount(headers, autoStart = false){
 document.body.innerHTML=markup;
 const el=id=>document.getElementById(id);
 const video=el('avatar'), status=text=>{el('status').textContent=text;};
@@ -13,7 +13,7 @@ const camera = new CallCamera(el('camera-view'),reason=>{
   if(reason){call?.clearVision();cameraNote(reason);}
 });
 function cameraNote(message){el('camera-note').textContent=message;}
-const cameraHelp='Share camera sends a snapshot to Rici when you turn it on and when you speak.';
+const cameraHelp='When your camera is on, Rici receives snapshots at connection and when you speak.';
 function disableCamera(message){
   camera.stop();call?.clearVision();cameraNote(message||cameraHelp);
 }
@@ -90,18 +90,19 @@ async function joinAvatar(current){
   encoder=provider.createAgentAudioInputStream({encoding:'pcm_s16le',sampleRate:current.ctx.sampleRate,channels:1});
   if(current!==call)return;
   active=true;ignore=false;current.stream?.getAudioTracks().forEach(t=>t.enabled=true);
+  if(camera.stream)current.shareFrame();
   void sound();controls();status('Rici is listening. Ask her “How are you?”');
 }
 async function start(){
   if(call||ending)return;
   if(!navigator.mediaDevices?.getUserMedia||!window.AudioWorkletNode){status('Open the private page in Safari or Chrome with microphone access.');return;}
   el('log').replaceChildren();video.muted=true;
-  const current=new LiveCall('/api/live-convo',{...headers,'x-korlix-rici-avatar':'1'},{output:capture,frame:max=>camera.snapshot(max),frameSeen:()=>cameraNote('Camera on · Rici received your latest snapshot.'),cameraError:disableCamera,profileReady:()=>joinAvatar(current).catch(err=>{if(current===call)finish(err.message);}),
+  const current=new LiveCall('/api/live-convo',{...headers,'x-korlix-rici-avatar':'1'},{output:capture,attachCamera:stream=>camera.start(stream),frame:max=>camera.snapshot(max),frameSeen:()=>cameraNote('Camera on · Rici received your latest snapshot.'),cameraError:disableCamera,profileReady:()=>joinAvatar(current).catch(err=>{if(current===call)finish(err.message);}),
     line:rows,controls,note:msg=>{if(active)status(msg);},status:msg=>{if(active)status(msg);},
     listening:interrupt,replyStarted:()=>{ignore=false;},replyStopped:type=>{if(active&&type==='output_audio_buffer.cleared')interrupt();},
     ended:msg=>{if(call===current)finish(msg);}});
-  call=current;controls();status('Allow microphone access to start your Korlix call.');
-  try{await current.start(true);}catch(err){if(current===call)finish(err.name==='NotAllowedError'?'Microphone access was declined. Allow it and try again.':err.message);}
+  call=current;controls();status('Starting your front camera and microphone…');
+  try{await current.start(true,true);}catch(err){if(current===call)finish(err.name==='NotAllowedError'?'Allow camera and microphone access in Settings to make a video call. You can also use Live Convo Audio.':err.message);}
 }
 el('camera').onclick=async()=>{
   if(camera.stream||camera.starting){disableCamera('Camera off. '+cameraHelp);return;}
@@ -122,4 +123,5 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&call)finis
 window.addEventListener('pagehide',()=>{if(call)finish('Call ended.');});
 
 controls();
+if(autoStart)void start();
 }

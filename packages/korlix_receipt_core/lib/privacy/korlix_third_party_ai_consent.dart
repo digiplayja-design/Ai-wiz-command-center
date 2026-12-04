@@ -6,13 +6,15 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-enum KorlixThirdPartyAiProvider { openAi, klingAi, musicApiAi }
+enum KorlixThirdPartyAiProvider { openAi, klingAi, musicApiAi, anam }
 
 extension KorlixThirdPartyAiProviderLabel on KorlixThirdPartyAiProvider {
   String get label {
     switch (this) {
       case KorlixThirdPartyAiProvider.openAi:
         return 'OpenAI';
+      case KorlixThirdPartyAiProvider.anam:
+        return 'Anam';
       case KorlixThirdPartyAiProvider.klingAi:
         return 'Kling AI';
       case KorlixThirdPartyAiProvider.musicApiAi:

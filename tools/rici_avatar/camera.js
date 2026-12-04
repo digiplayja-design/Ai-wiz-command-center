@@ -3,17 +3,18 @@ export class CallCamera {
     this.video=video;this.changed=changed;this.generation=0;this.starting=false;this.stream=null;
     this.canvas=document.createElement('canvas');
   }
-  async start() {
+  async start(preauthorizedStream = null) {
     if(this.stream||this.starting)return false;
     if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera access is unavailable in this browser.');
     const revision=++this.generation;
     this.starting=true;this.changed();
     try{
-      const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'user'},width:{ideal:640},height:{ideal:480}}});
+      const stream=preauthorizedStream || await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'user'},width:{ideal:640},height:{ideal:480}}});
       if(revision!==this.generation){stream.getTracks().forEach(t=>t.stop());return false;}
       this.stream=stream;this.video.srcObject=stream;
       const track=stream.getVideoTracks()[0];
       track.onended=()=>{if(revision===this.generation)this.stop('Camera disconnected.');};
+      this.changed();
       await this.video.play();
       return revision===this.generation;
     }catch(e){
