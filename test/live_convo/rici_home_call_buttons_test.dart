@@ -12,6 +12,13 @@ void main() {
     expect(formatVideoSeconds(0), '0 video min left');
   });
 
+  test('Video balance follows the verified unlimited grant', () {
+    expect(formatVideoBalance({'unlimited': true, 'remainingSeconds': 180}), 'Unlimited');
+    expect(formatVideoBalance({'unlimited': true, 'busy': true}), 'Unlimited · Call in progress');
+    expect(formatVideoBalance({'unlimited': false, 'remainingSeconds': 0}), '0 video min left');
+    expect(formatVideoBalance({'remainingSeconds': 180}), '3 video min left');
+  });
+
   testWidgets('Home shows the camera notice and routes one tap to the selected call', (tester) async {
     final calls = <String>[];
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(

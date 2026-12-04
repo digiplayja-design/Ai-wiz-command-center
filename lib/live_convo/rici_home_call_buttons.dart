@@ -54,9 +54,8 @@ class _RiciHomeCallButtonsState extends State<RiciHomeCallButtons> with SingleTi
         final response = await http.get(url, headers: headers).timeout(const Duration(seconds: 10));
         if (response.statusCode != 200) throw StateError('unavailable');
         final data = jsonDecode(response.body);
-        final seconds = data['remainingSeconds'] as int;
         busy = data['busy'] == true;
-        label = busy ? 'Video call in progress' : formatVideoSeconds(seconds);
+        label = formatVideoBalance(data);
       }
     } catch (_) {
       label = 'Video minutes unavailable';
@@ -156,6 +155,15 @@ class _RiciHomeCallButtonsState extends State<RiciHomeCallButtons> with SingleTi
         ]))),
     ],
   );
+}
+
+String formatVideoBalance(Map<String, dynamic> data) {
+  final busy = data['busy'] == true;
+  if (data['unlimited'] == true) {
+    return busy ? 'Unlimited · Call in progress' : 'Unlimited';
+  }
+  if (busy) return 'Video call in progress';
+  return formatVideoSeconds(data['remainingSeconds'] as int);
 }
 
 String formatVideoSeconds(int seconds) {
