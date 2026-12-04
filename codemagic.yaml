@@ -690,3 +690,31 @@ workflows:
       - apps/receipt_wiz/build/app/outputs/flutter-apk/app-debug.apk
       - apps/receipt_wiz/build/ios/iphonesimulator/ReceiptWiz-Simulator.zip
       - /tmp/xcodebuild_logs/*.log
+
+  hub-gas-catalog:
+    name: Read Korlix Hub AI Gas catalog
+    instance_type: mac_mini_m2
+    max_build_duration: 10
+    integrations:
+      app_store_connect: Codemagic Korlix AI
+    triggering:
+      events: [push]
+      branch_patterns:
+        - pattern: qa/hub-ai-gas-catalog
+          include: true
+    scripts:
+      - *korlix_hub_ios_metadata_guard
+      - *korlix_hub_ios_tools
+      - name: Read Hub consumable product IDs and review states
+        script: |
+          cd scripts
+          python3 - <<'PY'
+          from verify_internal_testflight import Apple, APP, BUNDLE
+          api=Apple()
+          assert api.read('/apps/'+APP)['attributes']['bundleId']==BUNDLE
+          rows=list(api.rows('/apps/'+APP+'/inAppPurchasesV2'))
+          print('Hub in-app purchases:',len(rows))
+          for r in rows:
+              a=r['attributes']
+              print(a['productId'],a['name'],a['inAppPurchaseType'],a['state'])
+          PY
