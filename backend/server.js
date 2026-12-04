@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createRiciAvatarToken } from "./rici_avatar_beta.mjs";
 import {brainRuntimeContext} from './brain_voice/context.mjs';
 import {analyzeAgentSpreadsheet, isAgentSpreadsheetFile} from './agent_spreadsheet_memory.mjs';
@@ -9695,6 +9696,11 @@ app.post('/api/brain-voice/timing', korlixLiveConvoAgentRouteV1(
 ));
 
 // The signed iOS beta supplies its own UI. Serve a dedicated HTTPS origin document for WebRTC.
+for (const asset of ["portal.css", "portal.js"]) {
+  app.get("/api/live-convo/avatar-beta/" + asset, (_req, res) => {
+    res.set("X-Content-Type-Options", "nosniff").sendFile(fileURLToPath(new URL("./rici_portal/" + asset, import.meta.url)));
+  });
+}
 app.get("/api/live-convo/avatar-beta", (_req, res) => {
   res.set({
     "Cache-Control": "no-store",
@@ -9702,8 +9708,8 @@ app.get("/api/live-convo/avatar-beta", (_req, res) => {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "camera=(self), microphone=(self)",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'self' blob:; worker-src 'self' blob:; media-src blob:; connect-src 'self' https://*.anam.ai wss://*.anam.ai; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-  }).type("html").send('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Talk with Rici</title><body></body>');
+    "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' blob:; worker-src 'self' blob:; media-src blob:; connect-src 'self' https://*.anam.ai wss://*.anam.ai; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+  }).type("html").send('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Talk with Rici</title><link rel="stylesheet" href="/api/live-convo/avatar-beta/portal.css"><script defer src="/api/live-convo/avatar-beta/portal.js"></script><body></body>');
 });
 
 app.get("/api/live-convo/health", (req, res) => {
