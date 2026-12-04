@@ -184,8 +184,10 @@ workflows:
         script: |
           set -euo pipefail
           echo 'KORLIX_IOS_VERSION=12.0.9' >> "$CM_ENV"
-          echo 'Try Talk with Rici in Live Convo. Check lip sync and interrupt mid-answer.' > release_notes_en-US.txt
+          echo 'Open Live Convo and try the dedicated audio and Rici video call buttons.' > release_notes_en-US.txt
       - *korlix_hub_ios_checks
+      - name: Verify the two Live Convo buttons
+        script: flutter test --no-pub test/live_convo/nova_live_voice_workspace_test.dart --plain-name "Live Convo buttons route audio and video separately"
       - *korlix_hub_ios_firebase_config
       - *korlix_hub_ios_sign
       - name: Build the internal avatar pilot

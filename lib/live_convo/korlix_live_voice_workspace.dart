@@ -652,20 +652,32 @@ extension _LiveVoiceWorkspace on _KorlixLiveConvoCharacterStageState {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (inactive && widget.onOpenAvatar != null)
-                    _controlButton(label: 'Talk with Rici', icon: Icons.video_call_rounded, action: widget.onOpenAvatar),
                   if (inactive)
-                    SizedBox(
-                      width: 400,
-                      child: _controlButton(
-                        label: widget.error != null
-                            ? 'Reconnect LIVE CONVO'
-                            : 'Start LIVE CONVO',
-                        icon: widget.error != null
-                            ? Icons.refresh_rounded
-                            : Icons.mic_rounded,
-                        action: widget.onStart,
-                        primary: true,
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 400),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _controlButton(
+                            label: widget.onOpenAvatar != null
+                                ? 'Live Convo Audio'
+                                : widget.error != null
+                                    ? 'Reconnect LIVE CONVO'
+                                    : 'Start LIVE CONVO',
+                            icon: Icons.mic_rounded,
+                            action: widget.onStart,
+                            primary: widget.onOpenAvatar == null,
+                          ),
+                          if (widget.onOpenAvatar != null) ...[
+                            const SizedBox(height: 8),
+                            _controlButton(
+                              label: 'Live Convo Video Call with Rici',
+                              icon: Icons.videocam_rounded,
+                              action: widget.onOpenAvatar,
+                              primary: true,
+                            ),
+                          ],
+                        ],
                       ),
                     )
                   else

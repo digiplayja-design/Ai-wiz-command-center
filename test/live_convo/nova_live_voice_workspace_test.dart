@@ -24,6 +24,14 @@ void main() {
           .load();
     }
   });
+  testWidgets('Live Convo buttons route audio and video separately', (tester) async {
+    final actions = <String>[];
+    await mount(tester, width: 320, scale: 1.3, videoAvailable: true, actions: actions);
+    await tester.tap(find.text('Live Convo Audio').hitTestable());
+    await tester.tap(find.text('Live Convo Video Call with Rici').hitTestable());
+    expect(actions, ['start', 'video']);
+    expect(tester.takeException(), isNull);
+  });
   for (final dark in [false, true]) {
     for (final width in [320.0, 390.0, 1280.0]) {
       testWidgets(
@@ -219,6 +227,7 @@ Future<void> mount(
   String agent = 'Rici',
   List<String>? actions,
   bool inventory = false,
+  bool videoAvailable = false,
 }) async {
   tester.view.physicalSize = Size(width, 844);
   tester.view.devicePixelRatio = 1;
@@ -249,6 +258,7 @@ Future<void> mount(
           agent: agent,
           actions: actions,
           inventory: inventory,
+          videoAvailable: videoAvailable,
         ),
       ),
     ),
@@ -267,6 +277,7 @@ Widget fixture({
   List<String>? actions,
   Future<bool> Function()? requestClose,
   bool inventory = false,
+  bool videoAvailable = false,
 }) => KorlixLiveConvoCharacterStage(
   inventoryResults: inventory ? (_) => const Text('Inventory results') : null,
   characterId: 'phil',
@@ -305,6 +316,7 @@ Widget fixture({
   eventLog: const [],
   rendererReady: false,
   remoteRenderer: rtc.RTCVideoRenderer(),
+  onOpenAvatar: videoAvailable ? () async { actions?.add('video'); } : null,
   onStart: () async => actions?.add('start'),
   onToggleMute: () async => actions?.add('mute'),
   onTogglePause: () async => actions?.add('pause'),
