@@ -1,5 +1,5 @@
 // Coordinate the existing Korlix Realtime conversation with a private, visible office visit.
-import {businessQuestion, mayAskForReview} from './office-stage.js';
+import {businessQuestion, mayAskForReview} from './office-stage.js?camera=2';
 
 const consultTool = {
   type:'function', name:'consult_ricardo',

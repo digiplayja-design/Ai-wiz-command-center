@@ -47,74 +47,172 @@ export function cutStudioBackdrop(pixels,width,height) {
       }
     }
   }
-  return {watermark,markX,markY};
+  // A plain decoder frame (sometimes with just the provider mark) is a
+  // valid video frame, but has no portrait to put in front of the desk.
+  let occupiedRows=0, upperRows=0, centerSum=0;
+  const step=Math.max(1,Math.floor(width/120));
+  for(let y=Math.floor(height*.09);y<height*.78;y+=step) {
+    let first=width,last=-1,solid=0;
+    for(let x=0;x<width;x+=step) {
+      if(pixels[(y*width+x)*4+3]<200)continue;
+      first=Math.min(first,x);last=x;solid++;
+    }
+    if(solid*step<width*.035)continue;
+    occupiedRows++;
+    if(y<height*.56){upperRows++;centerSum+=(first+last)/2;}
+  }
+  if(occupiedRows*step<height*.2 || upperRows*step<height*.07)return null;
+  return {watermark,markX,markY,center:centerSum/upperRows/width};
+}
+
+// If the provider changes its backdrop, a detailed original frame can still
+// be shown directly. Ignore the lower corner and uniform letterbox borders.
+export function hasPictureDetail(pixels,width,height) {
+  const dx=Math.max(1,Math.floor(width/64)),dy=Math.max(1,Math.floor(height/32));
+  let rows=0;
+  for(let y=Math.floor(height*.12);y<height*.76;y+=dy) {
+    let edges=0;
+    for(let x=Math.floor(width*.04)+dx;x<width*.96;x+=dx) {
+      const i=(y*width+x)*4, prev=i-dx*4;
+      if(pixels[i+3]<160 || pixels[prev+3]<160)continue;
+      if(Math.max(Math.abs(pixels[i]-pixels[prev]),Math.abs(pixels[i+1]-pixels[prev+1]),
+          Math.abs(pixels[i+2]-pixels[prev+2]))>20)edges++;
+    }
+    if(edges>=4 && ++rows>=4)return true;
+  }
+  return false;
+}
+
+// Verify a strip of the actual displayed face and shoulders against opaque
+// source pixels. A device can report a successful draw and still paint only
+// the background. In that case the native video remains the usable picture.
+export function matchesForeground(strip,image,left,top,scale) {
+  let samples=0,matches=0;
+  for(let y=0;y<strip.height;y+=5)for(let x=1;x<strip.width;x+=4) {
+    const sx=Math.floor((184+x+.5-left)/scale),sy=Math.floor((90+y+.5-top)/scale);
+    if(sx<0 || sx>=image.width || sy<0 || sy>=image.height)continue;
+    const src=(sy*image.width+sx)*4,out=(y*strip.width+x)*4;
+    if(image.data[src+3]<245)continue;
+    samples++;
+    if(Math.max(Math.abs(image.data[src]-strip.data[out]),Math.abs(image.data[src+1]-strip.data[out+1]),
+        Math.abs(image.data[src+2]-strip.data[out+2]))<=35)matches++;
+  }
+  return samples>=12 && matches>=samples*.72;
 }
 
 export class OfficePortrait {
-  constructor(layer,video) { this.layer=layer; this.video=video; this.closed=false; }
-  async start(blob) {
+  constructor(layer,video,onPicture=()=>{}) {
+    this.layer=layer;this.video=video;this.onPicture=onPicture;
+    this.mode='waiting';this.closed=false;
+  }
+  report(mode) {
+    if(this.mode===mode)return;
+    this.mode=mode;
+    this.onPicture();
+  }
+  async start(roomBlob) {
     if(!this.video || this.closed)return;
     const room=this.room=document.createElement('video');
-    room.muted=true; room.defaultMuted=true; room.loop=true; room.playsInline=true;
-    room.setAttribute('playsinline',''); room.setAttribute('aria-hidden','true');
-    room.className='rici-room-source';
-    this.layer.before(room);
-    this.roomUrl=URL.createObjectURL(blob);
-    room.src=this.roomUrl;
-    this.resume=()=>{if(!this.closed && !document.hidden && room.paused)void room.play().catch(()=>{});};
-    this.onVisibility=()=>{if(document.hidden)room.pause();else this.resume();};
+    room.muted=room.defaultMuted=true;room.loop=true;room.playsInline=true;
+    room.setAttribute('playsinline','');room.setAttribute('aria-hidden','true');
+    room.className='rici-room-source';this.layer.before(room);
+    this.resume=()=>{
+      if(this.closed || document.hidden)return;
+      if(room.src && room.paused)void room.play().catch(()=>{});
+      if(this.video.srcObject && this.video.paused && !this.video.ended)void this.video.play().catch(()=>{});
+    };
+    this.onVisibility=()=>{if(document.hidden){room.pause();this.report('waiting');}else this.resume();};
     document.addEventListener('visibilitychange',this.onVisibility);
     document.addEventListener('pointerdown',this.resume,{passive:true});
-    this.resume();
     const canvas=this.canvas=document.createElement('canvas');
     canvas.className='rici-office-portrait';canvas.width=960;canvas.height=540;canvas.hidden=true;
     canvas.setAttribute('aria-hidden','true');this.layer.before(canvas);
-    const draw=canvas.getContext('2d'), frame=document.createElement('canvas');
-    const source=frame.getContext('2d',{willReadFrequently:true});
-    if(!draw || !source){this.close();return;}
-    let nextPaint=0;
-    const paint=now=>{
-      if(this.closed)return;
-      this.frame=requestAnimationFrame(paint);
+    const raw=document.createElement('canvas'),foreground=document.createElement('canvas');
+    const draw=canvas.getContext('2d'),source=raw.getContext('2d',{willReadFrequently:true}),cutout=foreground.getContext('2d');
+    const probe=document.createElement('canvas');probe.width=12;probe.height=300;
+    const check=probe.getContext('2d',{willReadFrequently:true});
+    if(draw && source && cutout && check) {
+      let nextPaint=0,lastKey,lastDecoded=0,processedKey,anchor,mask,image,usable=false;
       const video=this.video;
-      if(document.hidden || this.listening || !this.layer.hidden || now<nextPaint)return;
-      nextPaint=Math.max(nextPaint+1000/24,now+2);
-      if(room.paused || room.readyState<2 || !room.videoWidth || video.readyState<2 || !video.videoWidth || video.ended){canvas.hidden=true;return;}
-      const width=448, height=Math.round(width*video.videoHeight/video.videoWidth);
-      if(height<150 || height>760){canvas.hidden=true;return;}
-      if(frame.width!==width || frame.height!==height){frame.width=width;frame.height=height;}
-      try {
-        source.drawImage(video,0,0,width,height);
-        const image=source.getImageData(0,0,width,height);
-        const mask=cutStudioBackdrop(image.data,width,height);
-        if(!mask){canvas.hidden=true;return;}
-        source.putImageData(image,0,0);
-        // Only the silhouette is sampled at reduced resolution. Draw the
-        // actual live frame at display resolution, with its eyes and face intact.
-        const h=544,w=h*width/height,x=189-w/2;
-        draw.clearRect(0,0,960,540);
-        draw.save();
-        draw.drawImage(video,x,540-h,w,h);
-        draw.globalCompositeOperation='destination-in';
-        draw.drawImage(frame,x,540-h,w,h);
-        draw.globalCompositeOperation='destination-over';
-        draw.drawImage(room,0,0,960,540);
-        draw.restore();
-        if(mask.watermark) {
-          const sx=.881,sy=.885,sw=.115,sh=.094, mw=80,mh=mw*sh*video.videoHeight/(sw*video.videoWidth);
-          draw.drawImage(video,sx*video.videoWidth,sy*video.videoHeight,sw*video.videoWidth,sh*video.videoHeight,952-mw,532-mh,mw,mh);
+      let presented=0;
+      if(video.requestVideoFrameCallback) {
+        const count=()=>{
+          if(this.closed)return;
+          presented++;
+          this.videoFrame=video.requestVideoFrameCallback(count);
+        };
+        this.videoFrame=video.requestVideoFrameCallback(count);
+      }
+      const paint=now=>{
+        if(this.closed)return;
+        this.frame=requestAnimationFrame(paint);
+        if(document.hidden || !this.layer.hidden){this.report('waiting');return;}
+        if(now<nextPaint)return;
+        nextPaint=now+1000/28;
+        if(video.readyState<2 || !video.videoWidth || !video.videoHeight || video.paused || video.ended ||
+          (video.srcObject?.getVideoTracks?.()||[]).some(track=>track.muted || track.readyState==='ended')) {
+          processedKey=undefined;this.report('waiting');return;
         }
-        canvas.hidden=false;
-      } catch {this.close();}
-    };
-    this.frame=requestAnimationFrame(paint);
+        const decoded=Math.max(presented,video.getVideoPlaybackQuality?.().totalVideoFrames || 0);
+        const key=decoded || Math.floor(video.currentTime*24);
+        if(lastKey!==key){lastDecoded=now;lastKey=key;}
+        if(now-lastDecoded>1600){this.report('waiting');return;}
+        try {
+          if(processedKey!==key) {
+            const scale=Math.min(1,768/video.videoWidth,540/video.videoHeight);
+            const w=Math.max(2,Math.round(video.videoWidth*scale)),h=Math.max(2,Math.round(video.videoHeight*scale));
+            if(raw.width!==w || raw.height!==h) {
+              raw.width=foreground.width=w;raw.height=foreground.height=h;anchor=undefined;
+            }
+            source.clearRect(0,0,w,h);
+            source.drawImage(video,0,0,w,h);
+            image=source.getImageData(0,0,w,h);
+            const detailed=hasPictureDetail(image.data,w,h);
+            mask=cutStudioBackdrop(image.data,w,h);
+            usable=!!mask || detailed;
+            if(mask) {
+              cutout.putImageData(image,0,0);
+              // Keep natural head movements in place. Reframe only if the
+              // incoming camera switches to a substantially different layout.
+              if(anchor===undefined || Math.abs(anchor-mask.center)>.15)anchor=mask.center;
+            }
+            processedKey=key;
+          }
+          if(!usable){this.report('waiting');return;}
+          if(!mask || room.readyState<2 || room.paused || !room.videoWidth){this.report('native');return;}
+          const h=544,w=h*foreground.width/foreground.height,left=189-anchor*w;
+          // Both the visible RGB pixels and their matte come from one decoded
+          // frame. Never publish a desk-only pass or re-read a moving video.
+          draw.drawImage(room,0,0,960,540);
+          draw.drawImage(foreground,left,540-h,w,h);
+          try {
+            check.drawImage(canvas,184,90,probe.width,probe.height,0,0,probe.width,probe.height);
+            const strip=check.getImageData(0,0,probe.width,probe.height);
+            if(!matchesForeground(strip,image,left,540-h,h/image.height)){this.report('native');return;}
+          } catch {this.report('native');return;}
+          if(mask.watermark) {
+            const sx=.881,sy=.885,sw=.115,sh=.094,mw=80,mh=mw*sh*raw.height/(sw*raw.width);
+            draw.drawImage(raw,sx*raw.width,sy*raw.height,sw*raw.width,sh*raw.height,952-mw,532-mh,mw,mh);
+          }
+          this.report('office');
+        } catch {processedKey=undefined;this.report('waiting');}
+      };
+      this.frame=requestAnimationFrame(paint);
+    }
+    // The original live picture can be used while the working room downloads.
+    try {
+      const blob=await roomBlob;
+      if(!this.closed){room.src=this.roomUrl=URL.createObjectURL(blob);this.resume();}
+    } catch { /* The live portrait and listening shot work without this download. */ }
   }
   close(){
-    this.closed=true; cancelAnimationFrame(this.frame); this.canvas?.remove();
+    this.closed=true;cancelAnimationFrame(this.frame);this.canvas?.remove();
+    if(this.videoFrame!==undefined)this.video.cancelVideoFrameCallback?.(this.videoFrame);
     if(!this.room)return;
     document.removeEventListener('visibilitychange',this.onVisibility);
     document.removeEventListener('pointerdown',this.resume);
-    this.room.pause(); this.room.removeAttribute('src'); this.room.load(); this.room.remove();
-    URL.revokeObjectURL(this.roomUrl); this.room=null;
+    this.room.pause();this.room.removeAttribute('src');this.room.load();this.room.remove();
+    if(this.roomUrl)URL.revokeObjectURL(this.roomUrl);
+    this.room=null;
   }
 }

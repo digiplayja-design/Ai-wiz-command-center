@@ -1,5 +1,5 @@
 import {OfficeTurns} from './office-turns.js';
-import {OfficeFilm, OfficeScene, officeService} from './office-stage.js';
+import {OfficeFilm, OfficeScene, officeService} from './office-stage.js?camera=2';
 
 // The published iPad and Android shells already expose the call's status and final caller transcript.
 // The authenticated video connection grants the office endpoint a short-lived, same-origin cookie.
@@ -14,7 +14,7 @@ export function addOfficeToCall(stage,channel) {
   let scene=null, turns=null, primedFilm=null, observer=null, timer=null, lastStatus='', lastUser='', talking=false, connected=false;
   get('start')?.addEventListener('click',()=>{
     if(connected)return;
-    primedFilm?.destroy(); primedFilm=new OfficeFilm(layer); primedFilm.unlock();
+    primedFilm?.destroy(); primedFilm=new OfficeFilm(layer,button); primedFilm.unlock();
   },{capture:true});
   function reflect() {
     group.hidden=!scene?.available;
@@ -56,7 +56,7 @@ export function addOfficeToCall(stage,channel) {
     if(active===connected)return;
     connected=active; detach();
     if(!active)return;
-    const current=scene=new OfficeScene(primedFilm || new OfficeFilm(layer),officeService('/api/live-convo/avatar-beta/office'),reflect);
+    const current=scene=new OfficeScene(primedFilm || new OfficeFilm(layer,button),officeService('/api/live-convo/avatar-beta/office'),reflect);
     primedFilm=null;
     observer=new MutationObserver(readTurn);
     for(const node of [log,status])observer.observe(node,{childList:true,subtree:true,characterData:true});

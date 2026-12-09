@@ -1,5 +1,5 @@
 // Shared by the installed video-call portal and the private Live Convo web app.
-import {OfficePortrait} from './office-portrait.js';
+import {OfficePortrait} from './office-portrait.js?camera=2';
 const cooldown = 180000;
 const thinkBeat = 1300;
 const consultationStartsAt = 58/24; // Ricardo looks up after Rici finishes walking to his desk.
@@ -174,7 +174,7 @@ export class OfficeScene {
 }
 
 export class OfficeFilm {
-  constructor(layer) { this.layer=layer; this.clips={}; this.urls=[]; this.closed=false; }
+  constructor(layer,visitButton) { this.layer=layer; this.visitButton=visitButton; this.clips={}; this.urls=[]; this.closed=false; }
   unlock() {
     try {
       const Audio=window.AudioContext||window.webkitAudioContext;
@@ -191,10 +191,22 @@ export class OfficeFilm {
   async load(service) {
     const names=['cue','visit','hold','return','voice'];
     const ids={cue:'anam-cue',visit:'anam-consult-visit',hold:'anam-consult-hold',return:'anam-consult-return',voice:'voice'};
-    void service.media('anam-listening-office').then(blob=>this.loadListener(blob)).catch(()=>{});
+    const lobby=document.getElementById('office-idle');
+    if(lobby?.src)this.loadListener(lobby.src,lobby.poster);
+    else void service.media('anam-listening-office').then(blob=>this.loadListener(blob)).catch(()=>{});
     this.unlock();
-    const portrait=this.portrait=new OfficePortrait(this.layer,document.getElementById('avatar'));
-    void service.media('anam-working-room').then(blob=>portrait.start(blob)).catch(()=>{});
+    const portrait=this.portrait=new OfficePortrait(this.layer,document.getElementById('avatar'),()=>this.showCaller());
+    void portrait.start(service.media('anam-working-room'));
+    if(this.visitButton) {
+      const button=this.originalButton=document.createElement('button');
+      button.type='button';button.className='secondary';button.textContent='Show original Anam';
+      button.setAttribute('aria-controls','avatar');this.visitButton.after(button);
+      button.onclick=()=>{
+        this.original=!this.original;this.listenerFinished=true;
+        button.textContent=this.original?'Show office view':'Show original Anam';
+        this.showCaller();
+      };
+    }
     const blobs=await Promise.all(names.map(name=>service.media(ids[name])));
     if (this.closed) return;
     for (const [i,name] of names.entries()) {
@@ -205,31 +217,53 @@ export class OfficeFilm {
     }
     await this.decode();
   }
-  loadListener(blob) {
+  loadListener(source,poster) {
     if(this.closed)return;
     const video=this.listener=document.createElement('video');
     video.className='rici-office-listener';video.muted=video.defaultMuted=true;
     video.playsInline=true;video.setAttribute('playsinline','');video.setAttribute('aria-hidden','true');video.hidden=true;
-    video.preload='auto';video.src=URL.createObjectURL(blob);this.urls.push(video.src);this.layer.before(video);
-    this.resumeListener=()=>{
-      if(this.listening && !this.listenerFinished && !this.tail && !this.closed && !document.hidden && video.paused)
-        void video.play().catch(()=>{});
+    video.preload='auto';
+    if(poster)video.poster=poster;
+    if(typeof source==='string')video.src=source;
+    else {video.src=URL.createObjectURL(source);this.urls.push(video.src);}
+    const still=this.listenerFrame=document.createElement('canvas');
+    still.className='rici-office-listener';still.hidden=true;still.setAttribute('aria-hidden','true');
+    this.layer.before(still,video);
+    const rememberFrame=()=>{
+      if(this.closed || video.readyState<2 || !video.videoWidth)return;
+      const width=Math.min(960,video.videoWidth),height=Math.round(width*video.videoHeight/video.videoWidth);
+      if(still.width!==width || still.height!==height){still.width=width;still.height=height;}
+      try {still.getContext('2d').drawImage(video,0,0,width,height);this.hasListenerFrame=true;}catch{}
     };
-    video.onplaying=()=>{if(this.listening && !this.closed){video.hidden=false;if(this.portrait)this.portrait.listening=true;}};
-    video.onended=()=>{
-      // A long live pause should continue on the actual Anam stream. Replaying
-      // an eight-second gesture forever makes a listener look mechanical.
-      this.listenerFinished=true;if(this.portrait)this.portrait.listening=false;
-      this.handoff=requestAnimationFrame(()=>{
-        this.handoff=requestAnimationFrame(()=>{video.hidden=true;});
-      });
-    };
-    document.addEventListener('pointerdown',this.resumeListener,{passive:true});
-    this.visibility=()=>{if(document.hidden)video.pause();else this.resumeListener();};
-    document.addEventListener('visibilitychange',this.visibility);
-    this.resumeListener();
+    this.refreshListener=()=>this.showCaller();
+    video.onloadeddata=video.onplaying=()=>{rememberFrame();this.showCaller();};
+    video.onended=()=>{rememberFrame();this.listenerFinished=true;this.showCaller();};
+    document.addEventListener('pointerdown',this.refreshListener,{passive:true});
+    document.addEventListener('visibilitychange',this.refreshListener);
+    this.showCaller();
+  }
+  showCaller() {
+    const atCaller=!this.closed && !document.hidden && this.layer.hidden;
+    const mode=this.portrait?.mode || 'waiting',video=this.listener;
+    const opening=this.listening && !this.listenerFinished;
+    const wantListener=atCaller && !this.original && (mode==='waiting' || opening);
+    const drawable=!!video && (video.readyState>=2 || (mode==='waiting' && !!video.poster));
+    // A loop seek can briefly lower readyState on iPad. Keep a decoded shot
+    // beneath the moving listener until the next frame is ready for display.
+    const backed=!!this.hasListenerFrame;
+    if(this.portrait?.canvas)this.portrait.canvas.hidden=!atCaller || this.original || mode!=='office' || (wantListener && (drawable || backed));
+    if(!video)return;
+    this.listenerFrame.hidden=!(wantListener && backed);
+    video.hidden=!(wantListener && drawable);
+    if(!wantListener){if(!video.paused)video.pause();return;}
+    // Play the entrance once on a healthy call. During a missing or stalled
+    // live picture keep this known-good moving shot until real pixels return.
+    video.loop=!!this.listenerFinished;
+    if(video.ended)video.currentTime=0;
+    if(video.paused)void video.play().catch(()=>{});
   }
   phase(value){
+    if(this.originalButton)this.originalButton.disabled=value!=='idle';
     if(!this.caption && !this.closed){
       this.caption=document.createElement('span');this.caption.className='rici-office-caption';
       this.caption.setAttribute('aria-hidden','true');this.layer.after(this.caption);
@@ -241,26 +275,25 @@ export class OfficeFilm {
   deskPose() {
     if(!this.layer.hidden)this.stop();
     this.listening=true;
-    // Let the last syllable finish on Anam before returning to the silent listening shot.
-    if(this.finishSpeech){this.finishSpeech=false;clearTimeout(this.tail);this.tail=setTimeout(()=>{this.tail=null;this.resumeListener?.();},650);}
-    else this.resumeListener?.();
+    this.showCaller();
   }
-  speaking() { this.finishSpeech=true;this.listenerFinished=true; }
+  speaking() { this.listenerFinished=true;this.listening=false;this.showCaller(); }
   stop(keepPicture=false) {
     this.shot=(this.shot||0)+1;
     this.listening=false;
-    if(this.portrait)this.portrait.listening=false;
-    if(this.listener){this.listener.hidden=true;this.listener.pause();}
     if(this.voiceSource) { try { this.voiceSource.stop(); } catch {} this.voiceSource.disconnect(); this.voiceSource=null; }
     for(const video of Object.values(this.clips)) {
       video.onplaying=video.onended=video.ontimeupdate=video.onseeked=video.onloadedmetadata=null; video.pause(); video.muted=true; video.hidden=true;
     }
     this.activeClip=null;
-    if(!keepPicture){if(this.bridge)this.bridge.hidden=true;this.layer.hidden=true;}
+    if(!keepPicture && this.bridge)this.bridge.hidden=true;
+    this.layer.hidden=!keepPicture;
+    this.showCaller();
   }
   holdLastFrame() {
-    const source=this.activeClip || (this.listener && !this.listener.hidden?this.listener:null) ||
-      (this.portrait?.canvas && !this.portrait.canvas.hidden?this.portrait.canvas:null);
+    const source=this.activeClip || (this.listener && !this.listener.hidden && this.listener.readyState>=2?this.listener:null) ||
+      (this.listenerFrame && !this.listenerFrame.hidden?this.listenerFrame:null) ||
+      (this.portrait?.canvas && !this.portrait.canvas.hidden?this.portrait.canvas:this.portrait?.video);
     if(!source || (typeof source.readyState==='number' && source.readyState<2))return;
     if(!this.bridge){
       const canvas=this.bridge=document.createElement('canvas');
@@ -295,10 +328,10 @@ export class OfficeFilm {
     }
   }
   destroy() {
-    this.closed=true;clearTimeout(this.tail);cancelAnimationFrame(this.handoff);this.stop();this.portrait?.close();this.caption?.remove();this.bridge?.remove();
+    this.closed=true;this.stop();this.portrait?.close();this.caption?.remove();this.bridge?.remove();this.originalButton?.remove();this.listenerFrame?.remove();
     if(this.listener){
-      document.removeEventListener('pointerdown',this.resumeListener);document.removeEventListener('visibilitychange',this.visibility);
-      this.listener.onplaying=this.listener.onended=null;this.listener.removeAttribute('src');this.listener.load();this.listener.remove();
+      document.removeEventListener('pointerdown',this.refreshListener);document.removeEventListener('visibilitychange',this.refreshListener);
+      this.listener.onloadeddata=this.listener.onplaying=this.listener.onended=null;this.listener.removeAttribute('src');this.listener.load();this.listener.remove();
     }
     for(const video of Object.values(this.clips)){video.removeAttribute('src');video.load();video.remove();}
     for(const url of this.urls)URL.revokeObjectURL(url);

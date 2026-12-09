@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {OfficeFilm, OfficeScene, businessQuestion} from '../rici_portal/office-stage.js';
 import {OfficeTurns} from '../rici_portal/office-turns.js';
 import {officeAccess, mountOfficeRoutes} from '../rici_portal/office_routes.mjs';
-import {cutStudioBackdrop, OfficePortrait} from '../rici_portal/office-portrait.js';
+import {cutStudioBackdrop, hasPictureDetail, matchesForeground, OfficePortrait} from '../rici_portal/office-portrait.js';
 
 const drain=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture() {
@@ -39,6 +39,33 @@ test('compositing preserves the received face and clothing and declines a differ
   assert.deepEqual(read(40,34),[222,211,197,255]);assert.deepEqual(read(61,34),[226,215,200,255]);
   const different=new Uint8ClampedArray(w*h*4).fill(88);
   assert.equal(cutStudioBackdrop(different,w,h),null);assert(different.every(v=>v===88));
+});
+test('a blank Anam frame with only a provider mark cannot cover Rici with the room',()=>{
+  const w=160,h=96;
+  for(const backdrop of [[229,218,204],[12,12,12]]) {
+    const frame=new Uint8ClampedArray(w*h*4);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++) {
+      const mark=x>143 && x%4<2 && y>86 && y<92;
+      frame.set(mark?[31,28,25,255]:[...backdrop,255],(y*w+x)*4);
+    }
+    assert.equal(hasPictureDetail(frame,w,h),false);
+    assert.equal(cutStudioBackdrop(frame,w,h),null);
+  }
+  const shifted=new Uint8ClampedArray(w*h*4);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+    shifted.set(x>102 && x<136 && y>8?[86,50,34,255]:[229,218,204,255],(y*w+x)*4);
+  const matte=cutStudioBackdrop(shifted,w,h);
+  assert(matte.center>.72 && matte.center<.77);
+});
+test('a drawn desk fails the outgoing picture check even when the source matte succeeded',()=>{
+  const raster=(width,height,rgb)=>{
+    const data=new Uint8ClampedArray(width*height*4);
+    for(let i=0;i<data.length;i+=4)data.set([...rgb,255],i);
+    return {width,height,data};
+  };
+  const subject=raster(100,90,[135,82,57]);
+  assert(matchesForeground(raster(12,300,[140,85,60]),subject,-111,0,6));
+  assert(!matchesForeground(raster(12,300,[67,35,21]),subject,-111,0,6));
 });
 test('a decoder delay between desk shots never exposes the caller-facing video',async t=>{
   const old=Object.getOwnPropertyDescriptor(globalThis,'document'),sampled=[];
@@ -82,22 +109,30 @@ test('the working room loops silently, resumes after a pause, and releases its m
   await assert.rejects(fetch(url));
   doc.dispatchEvent(new Event('pointerdown'));assert(room.paused);
 });
-test('after one listening performance a long pause stays with the live Anam camera',t=>{
-  const saved=new Map(),frames=[],doc=new EventTarget();let plays=0;
-  const video={paused:true,setAttribute(){},play(){this.paused=false;plays++;return Promise.resolve();},
+test('listening, speaking and recovery keep a visible Rici until a usable live frame arrives',t=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'document'),doc=new EventTarget();
+  const video={paused:true,readyState:3,videoWidth:960,videoHeight:540,ended:false,setAttribute(){},async play(){this.paused=false;},
     pause(){this.paused=true;},load(){},remove(){},removeAttribute(){}};
-  doc.createElement=()=>video;
-  const globals={document:doc,requestAnimationFrame:fn=>frames.push(fn),cancelAnimationFrame:()=>{}};
-  for(const [key,value] of Object.entries(globals)){
-    saved.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{value,configurable:true});
-  }
-  t.after(()=>{for(const [key,value] of saved){if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key];}});
-  const film=new OfficeFilm({before(){},hidden:true});film.portrait={listening:false,close(){}};
-  film.listening=true;film.loadListener(new Blob(['listen']));video.onplaying();
-  assert.equal(plays,1);assert.equal(film.portrait.listening,true);
-  video.paused=true;video.onended();while(frames.length)frames.shift()();
-  film.deskPose();doc.dispatchEvent(new Event('pointerdown'));
-  assert.equal(video.hidden,true);assert.equal(film.portrait.listening,false);assert.equal(plays,1);
+  const underlay={setAttribute(){},getContext:()=>({drawImage(){}}),remove(){}};
+  doc.createElement=tag=>tag==='canvas'?underlay:video;
+  Object.defineProperty(globalThis,'document',{value:doc,configurable:true});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'document',previous);else delete globalThis.document;});
+  const film=new OfficeFilm({before(){},hidden:true});
+  const portrait=film.portrait={mode:'waiting',canvas:{hidden:true},close(){}};
+  film.deskPose();film.loadListener(new Blob(['listen']));video.onplaying();
+  assert.equal(video.hidden,false);assert.equal(video.paused,false);
+  video.paused=video.ended=true;video.onended();video.ended=false;
+  assert.equal(video.loop,true);assert.equal(video.hidden,false);assert.equal(video.paused,false);
+  video.readyState=1;film.speaking();film.stop();assert.equal(video.hidden,true);
+  assert.equal(underlay.hidden,false);assert.equal(portrait.canvas.hidden,true);
+  video.readyState=3;video.onplaying();assert.equal(video.hidden,false);
+  portrait.mode='office';film.showCaller();assert.equal(video.hidden,true);assert.equal(video.paused,true);
+  assert.equal(portrait.canvas.hidden,false);
+  film.deskPose();assert.equal(video.hidden,true);
+  portrait.mode='waiting';film.showCaller();assert.equal(video.hidden,false);assert.equal(video.paused,false);
+  assert.equal(portrait.canvas.hidden,true);
+  portrait.mode='native';film.showCaller();assert.equal(video.hidden,true);assert.equal(portrait.canvas.hidden,true);
+  portrait.mode='waiting';film.layer.hidden=false;film.showCaller();assert.equal(video.hidden,true);
   film.destroy();
 });
 test('unmanaged calls cancel unstarted fallback visits and ignore unrelated turns',async t=>{
