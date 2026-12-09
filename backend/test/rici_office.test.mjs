@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {OfficeScene, businessQuestion} from '../rici_portal/office-stage.js';
 import {officeAccess, mountOfficeRoutes} from '../rici_portal/office_routes.mjs';
+import {cutStudioBackdrop} from '../rici_portal/office-portrait.js';
 
 const drain=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture() {
@@ -21,6 +22,19 @@ test('both desks appear while listening and the real face speaks during ordinary
   const {scene,view}=fixture();await scene.prepare();assert.equal(view.desk,true);
   scene.answer();assert.equal(view.desk,false);scene.endAnswer();assert.equal(view.desk,true);
   scene.close();assert.equal(view.desk,false);
+});
+test('compositing preserves the received face and clothing and declines a different backdrop',()=>{
+  const w=100,h=80, pixels=new Uint8ClampedArray(w*h*4);
+  const at=(x,y)=>(y*w+x)*4, read=(x,y)=>[...pixels.slice(at(x,y),at(x,y)+4)];
+  for(let i=0;i<pixels.length;i+=4)pixels.set([223,212,198,255],i);
+  for(let y=10;y<h;y++)for(let x=33;x<67;x++)pixels.set([106,65,43,255],at(x,y));
+  pixels.set([223,212,198,255],at(50,34));
+  pixels.set([223,212,198,255],at(50,64));
+  assert(cutStudioBackdrop(pixels,w,h));
+  assert.equal(read(4,42)[3],0);assert.deepEqual(read(41,40),[106,65,43,255]);
+  assert.deepEqual(read(50,34),[223,212,198,255]);assert.deepEqual(read(50,64),[223,212,198,255]);
+  const different=new Uint8ClampedArray(w*h*4).fill(88);
+  assert.equal(cutStudioBackdrop(different,w,h),null);assert(different.every(v=>v===88));
 });
 test('fast or unrelated replies never start a visit; a delayed business turn can',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});

@@ -9750,7 +9750,7 @@ app.post('/api/brain-voice/timing', korlixLiveConvoAgentRouteV1(
 ));
 
 // The signed iOS beta supplies its own UI. Serve a dedicated HTTPS origin document for WebRTC.
-for (const asset of ["portal.css", "portal.js", "office-stage.js", "office-native.js"]) {
+for (const asset of ["portal.css", "portal.js", "office-stage.js", "office-native.js", "office-portrait.js"]) {
   app.get("/api/live-convo/avatar-beta/" + asset, (_req, res) => {
     res.set("X-Content-Type-Options", "nosniff").sendFile(fileURLToPath(new URL("./rici_portal/" + asset, import.meta.url)));
   });
@@ -9762,7 +9762,7 @@ app.get("/api/live-convo/avatar-beta", (_req, res) => {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "camera=(self), microphone=(self)",
-    "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' blob:; worker-src 'self' blob:; media-src blob:; connect-src 'self' https://*.anam.ai wss://*.anam.ai; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' blob:; worker-src 'self' blob:; img-src blob:; media-src blob:; connect-src 'self' https://*.anam.ai wss://*.anam.ai; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
   }).type("html").send('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Talk with Rici</title><link rel="stylesheet" href="/api/live-convo/avatar-beta/portal.css"><script defer src="/api/live-convo/avatar-beta/portal.js"></script><body></body>');
 });
 
@@ -9943,6 +9943,11 @@ app.post(
       if (avatarToken) {
         res.set("Cache-Control", "private, no-store");
         res.set("X-Korlix-Rici-Avatar-Token", avatarToken);
+        if (req.get("Origin") === "https://korlix-rici-live-studio.digiplayja.chatgpt.site"
+            && req.get("x-korlix-video-meter") === "monthly-v1") {
+          res.vary("Origin");
+          res.append("Access-Control-Expose-Headers", "X-Korlix-Rici-Avatar-Token, X-Korlix-Video-Meter");
+        }
       }
       res.status(200);
       res.set("Content-Type", "application/sdp");

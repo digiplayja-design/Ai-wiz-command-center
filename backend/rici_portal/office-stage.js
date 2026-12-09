@@ -1,4 +1,5 @@
 // Shared by the installed video-call portal and the private Live Convo web app.
+import {OfficePortrait} from './office-portrait.js';
 const cooldown = 180000;
 const thinkBeat = 1300;
 const business = /\b(business|compan(?:y|ies)|customer(?:s)?|client(?:s)?|revenue|sales|profit(?:s|able|ability)?|cash[ -]?flow|pricing|price|margin(?:s)?|budget(?:s|ing)?|costs?|market(?:ing)?|launch|rollout|sign[ -]?up|onboard(?:ing)?|free trial|conversion|retention|hiring|staff(?:ing)?|employees?|payroll|supplier|vendor|operations|contracts?|inventory|invoices?|churn|fundrais(?:e|ing)|investors?|break[ -]?even|subscription(?:s)?|acquisition|partnership|enterprises?|entreprise|negocio|ventas)\b/i;
@@ -150,7 +151,9 @@ export class OfficeFilm {
   }
   async load(service) {
     const names=['cue','visit','return','voice'];
-    const blobs=await Promise.all(names.map(name=>service.media(name)));
+    const portrait=this.portrait=new OfficePortrait(this.layer,document.getElementById('avatar'));
+    void service.media('anam-room').then(blob=>portrait.start(blob)).catch(()=>{});
+    const blobs=await Promise.all(names.map(name=>service.media(name==='voice'?name:'anam-'+name)));
     if (this.closed) return;
     for (const [i,name] of names.entries()) {
       if (name==='voice') { this.voiceBlob=blobs[i]; continue; }
@@ -158,30 +161,12 @@ export class OfficeFilm {
       video.setAttribute('playsinline',''); video.setAttribute('aria-hidden','true'); video.hidden=true;
       video.src=URL.createObjectURL(blobs[i]); this.urls.push(video.src); this.clips[name]=video; this.layer.append(video); video.load();
     }
-    const desk=this.clips.return.cloneNode(false);
-    desk.muted=true; desk.playsInline=true; desk.hidden=true; this.clips.desk=desk; this.layer.append(desk); desk.load();
     await this.decode();
   }
   deskPose() {
-    if (this.closed || this.showingDesk) return;
-    const desk=this.clips.desk;
-    if (!desk) return;
-    this.stop(); this.showingDesk=true;
-    const cue=()=>{
-      desk.onloadedmetadata=null;
-      if (!this.showingDesk) return;
-      desk.onseeked=()=>{
-        desk.onseeked=null;
-        if (!this.showingDesk) return;
-        desk.hidden=false; this.layer.hidden=false;
-        void desk.play().catch(()=>{});
-      };
-      desk.currentTime=9;
-    };
-    if(desk.readyState>=1) cue(); else desk.onloadedmetadata=cue;
+    if(!this.layer.hidden)this.stop();
   }
   stop() {
-    this.showingDesk=false;
     if(this.voiceSource) { try { this.voiceSource.stop(); } catch {} this.voiceSource.disconnect(); this.voiceSource=null; }
     for(const video of Object.values(this.clips)) {
       video.onplaying=video.onended=video.ontimeupdate=video.onseeked=video.onloadedmetadata=null; video.pause(); video.muted=true; video.hidden=true;
@@ -200,12 +185,11 @@ export class OfficeFilm {
       began();
     };
     video.onended=ended;
-    if(name==='return') video.ontimeupdate=()=>{if(video.currentTime>=7.08){video.ontimeupdate=video.onended=null; ended();}};
-    else if(progress) video.ontimeupdate=()=>progress(video.currentTime);
+    if(progress) video.ontimeupdate=()=>progress(video.currentTime);
     await video.play();
   }
   destroy() {
-    this.closed=true; this.stop();
+    this.closed=true; this.stop(); this.portrait?.close();
     for(const video of Object.values(this.clips)){video.removeAttribute('src');video.load();video.remove();}
     for(const url of this.urls)URL.revokeObjectURL(url);
     this.urls=[]; this.clips={}; this.voice=null; this.voiceBlob=null;

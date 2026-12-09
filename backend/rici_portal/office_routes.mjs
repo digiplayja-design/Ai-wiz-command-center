@@ -3,7 +3,7 @@ import {createHmac, timingSafeEqual} from 'node:crypto';
 const prefix = '/api/live-convo/avatar-beta/office';
 const cookieName = 'korlix_rici_office_session';
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
-const mime = {cue: 'video/mp4', visit: 'video/mp4', return: 'video/mp4', voice: 'audio/mpeg'};
+const mime = {'anam-cue':'video/mp4', 'anam-visit':'video/mp4', 'anam-return':'video/mp4', 'anam-room':'image/jpeg', voice:'audio/mpeg'};
 const lifetime = 210000;
 
 export function officeAccess(secret, now = Date.now) {
@@ -45,7 +45,9 @@ export function mountOfficeRoutes(app, {database, requireUser, access}) {
     } catch { return res.status(503).json({enabled:false}); }
   });
   app.get(prefix + '/media/:clip', async (req,res) => {
-    const clip = req.params.clip;
+    // Previously shipped clients request unversioned names. Serve the corrected cuts to those clients too.
+    const name=req.params.clip;
+    const clip=['cue','visit','return'].includes(name)?'anam-'+name:name;
     try {
       if (!Object.hasOwn(mime,clip) || !(await tester(req))) return res.sendStatus(404);
       if (!files.has(clip)) {
