@@ -1,5 +1,5 @@
 // Coordinate the existing Korlix Realtime conversation with a private, visible office visit.
-import {businessQuestion, mayAskForReview} from './office-stage.js?camera=2';
+import {businessQuestion, mayAskForReview} from './office-stage.js?camera=3';
 
 const consultTool = {
   type:'function', name:'consult_ricardo',
@@ -11,7 +11,8 @@ const prepareTool = {
   description:'Prepare the concise answer you will give this caller when you return. Supply the recommendation or clarifying question itself, in their language. Do not include private reasoning or attribute advice to Ricardo.',
   parameters:{type:'object',properties:{answer:{type:'string',description:'The short answer to the current question.'}},required:['answer'],additionalProperties:false}
 };
-const vad = {type:'semantic_vad',eagerness:'auto',interrupt_response:true};
+const officeVad={type:'server_vad',threshold:.53,prefix_padding_ms:300,silence_duration_ms:720,interrupt_response:true};
+const normalVad={type:'semantic_vad',eagerness:'auto',interrupt_response:true};
 
 function preparedAnswer(call) {
   try {
@@ -21,7 +22,7 @@ function preparedAnswer(call) {
 }
 
 export class OfficeTurns {
-  constructor(scene) { this.scene=scene; this.lastBusiness=0; }
+  constructor(scene,audio=null) { this.scene=scene; this.audio=audio; this.lastBusiness=0; this.previous=new Set(); }
   send(message) {
     if(this.channel?.readyState!=='open')return false;
     try{this.channel.send(JSON.stringify(message)); return true;}catch{return false;}
@@ -40,7 +41,7 @@ export class OfficeTurns {
     };
     channel.addEventListener('message',this.receive,true);
     this.enable=()=>this.send({type:'session.update',event_id:'office_vad_'+crypto.randomUUID(),
-      session:{type:'realtime',audio:{input:{turn_detection:{...vad,create_response:false}}}}});
+      session:{type:'realtime',audio:{input:{turn_detection:{...officeVad,create_response:false}}}}});
     if(ready && channel.readyState==='open')this.enable();
     else channel.addEventListener('open',this.enable,{once:true});
   }
@@ -59,39 +60,68 @@ export class OfficeTurns {
     const id=e.item_id;
     switch(e.type) {
       case 'input_audio_buffer.speech_started':
-        this.openTurn(id);break;
+        if(this.openTurn(id))this.audio?.interrupt();break;
       case 'input_audio_buffer.speech_stopped':{
         const t=this.openTurn(id);
-        if(t){t.stopped=Date.now();this.scene.thinking(id);}
+        if(t && !t.routed) {
+          t.stopped??=Date.now();this.scene.thinking(id);
+          // A stopped VAD turn usually receives a separate commit. Keep a
+          // bounded way forward if the listener attached between those events.
+          if(!t.committed){clearTimeout(this.timer);this.timer=setTimeout(()=>this.acceptAudio(id,'',true),1350);}
+        }
         break;
       }
-      case 'input_audio_buffer.committed':{
-        const t=this.openTurn(id);
-        if(!t || t.committed)break;
-        t.stopped??=Date.now();t.committed=true;this.scene.thinking(id);
-        if(t.text || t.transcriptFailed)void this.route(t);
-        else this.timer=setTimeout(()=>void this.route(t),1500);
+      case 'input_audio_buffer.committed':
+        this.acceptAudio(id);break;
+      case 'conversation.item.added':
+      case 'conversation.item.created':
+      case 'conversation.item.done':{
+        const item=e.item;
+        const part=item?.role==='user' && item.type==='message' && item.content?.find(c=>c.type==='input_audio');
+        if(part)this.acceptAudio(item.id,part.transcript);
         break;
       }
       case 'conversation.item.input_audio_transcription.completed':
-      case 'conversation.item.input_audio_transcription.failed':{
-        const t=this.turn;
-        if(t?.id!==id)break;
-        t.text=e.transcript?.trim()||'';t.transcriptFailed=!t.text;
-        this.scene.transcript(id,t.text);
-        if(t.committed)void this.route(t);
+      case 'conversation.item.input_audio_transcription.failed':
+        // The final transcription itself proves that this audio reached the
+        // conversation, even if speech-start or commit preceded the office.
+        this.acceptAudio(id,e.transcript,true);
+        break;
+      case 'error':{
+        const turn=this.turn,err=e.error;
+        if(turn?.prepEvent && err?.event_id===turn.prepEvent)this.finishPreparation(turn);
+        if(turn?.replyEvent && err?.event_id===turn.replyEvent && turn.retries<1 &&
+          (turn.offeredTool || /active_response|response.*in_progress|server_error/.test(err.code||''))) {
+          turn.retries++;turn.sent=false;turn.replyEvent=null;
+          // The rejected create has no response of its own. A fresh request
+          // without optional tools is safe once the preceding reply clears.
+          this.retryTimer=setTimeout(()=>{if(this.turn===turn)this.request(turn,false);},350);
+        }
         break;
       }
-      case 'error':
-        if(this.turn?.prepEvent && e.error?.event_id===this.turn.prepEvent)this.finishPreparation(this.turn);
-        break;
-      case 'response.created':
-        this.activeResponse=e.response?.id;this.responseTurn=e.response?.metadata?.korlix_office_turn;
-        if(e.response?.metadata?.korlix_office_stage==='prepare' && this.turn?.id===this.responseTurn)
+      case 'response.created':{
+        const meta=e.response?.metadata||{};
+        this.activeResponse=e.response?.id;this.responseTurn=meta.korlix_office_turn;
+        if(meta.korlix_office_stage==='prepare' && this.turn?.id===this.responseTurn)
           this.turn.prepResponse=this.activeResponse;
+        else {
+          this.audio?.expect(e.response?.id);
+          // A server-generated response can cross the acknowledgement that
+          // handed turn control to the office. Let that one finish once.
+          if(this.turn && !this.turn.sent && !this.responseTurn && this.turn.committed && !this.turn.preparing) {
+            this.turn.routed=this.turn.sent=true;this.responseTurn=this.turn.id;clearTimeout(this.timer);
+          }
+        }
         break;
+      }
       case 'output_audio_buffer.started':
+        this.audio?.outputStarted();
+        if(this.turn?.id===this.responseTurn){this.turn.voiced=true;clearTimeout(this.dueTimer);}
+        break;
       case 'response.output_audio_transcript.delta':
+      case 'response.audio_transcript.delta':
+        if(this.turn?.id===this.responseTurn){this.turn.voiced=true;clearTimeout(this.dueTimer);}
+        break;
       case 'response.output_text.delta':
         if(this.turn?.id===this.responseTurn)clearTimeout(this.dueTimer);
         break;
@@ -112,21 +142,45 @@ export class OfficeTurns {
         const calls=(e.response?.output||[]).filter(x=>x.type==='function_call'&&x.name===consultTool.name);
         if(calls.length)void this.finishTool(e.response,calls);
         if(queued && queued.turn===this.turn) this.request(queued.turn,queued.withTool);
+        else {
+          const t=this.turn,r=e.response;
+          if(t && r?.metadata?.korlix_office_turn===t.id && !r.metadata.korlix_office_stage &&
+            t.sent && !t.voiced && t.retries<1 && r.status==='completed' &&
+            !(r.output||[]).some(item=>item.type==='function_call' || item.type==='mcp_call' ||
+              item.content?.some(c=>c.type==='output_audio' || c.type==='audio'))) {
+            t.retries++;this.request(t,false);
+          }
+        }
         break;
       }
     }
   }
   openTurn(id) {
-    if(!id)return null;
+    if(!id || this.previous.has(id))return null;
     if(this.turn?.id===id)return this.turn;
-    clearTimeout(this.timer);clearTimeout(this.dueTimer);clearTimeout(this.prepTimeout);this.queued=null;
-    this.turn={id,started:Date.now(),text:'',committed:false,routed:false};
+    if(this.turn) {
+      this.previous.add(this.turn.id);
+      if(this.previous.size>64)this.previous.delete(this.previous.values().next().value);
+    }
+    clearTimeout(this.timer);clearTimeout(this.dueTimer);clearTimeout(this.prepTimeout);clearTimeout(this.retryTimer);this.queued=null;
+    this.turn={id,started:Date.now(),text:'',committed:false,routed:false,retries:0};
     this.scene.hearing(id);
     return this.turn;
   }
+  acceptAudio(id,text,final=false) {
+    const t=this.openTurn(id);
+    if(!t || t.routed)return;
+    const words=typeof text==='string'?text.trim():'';
+    if(words){t.text=words;this.scene.transcript(id,words);}
+    const first=!t.committed;
+    t.stopped??=Date.now();t.committed=true;
+    if(first)this.scene.thinking(id,t.text);
+    if(t.text || final){void this.route(t);return;}
+    if(first){clearTimeout(this.timer);this.timer=setTimeout(()=>void this.route(t),900);}
+  }
   typed(id,text) {
     if(!this.scene.controlled)return false;
-    const t=this.openTurn(id);t.text=text;t.stopped=Date.now();t.committed=true;
+    const t=this.openTurn(id);if(!t)return false;t.text=text;t.stopped=Date.now();t.committed=true;
     this.scene.thinking(id,text);void this.route(t);return true;
   }
   async route(turn) {
@@ -186,10 +240,13 @@ export class OfficeTurns {
   }
   request(turn,withTool) {
     if(this.activeResponse || turn.preparing){this.queued={turn,withTool};return;}
-    const response={metadata:{korlix_office_turn:turn.id}};
+    const response={metadata:{korlix_office_turn:turn.id},output_modalities:['audio']};
     if(withTool && this.canOfferTool && !this.tools?.some(t=>t.name===consultTool.name))
       response.tools=[...(this.tools||[]),consultTool];
-    turn.sent=this.send({type:'response.create',response});
+    turn.offeredTool=!!response.tools;
+    turn.replyEvent='office_reply_'+crypto.randomUUID();
+    turn.sent=this.send({type:'response.create',event_id:turn.replyEvent,response});
+    if(turn.sent)this.audio?.expect();
   }
   async finishTool(response,calls) {
     const turn=this.turn;
@@ -205,11 +262,12 @@ export class OfficeTurns {
     if(resume)this.request(turn,false);
   }
   close(restore=false) {
+    clearTimeout(this.retryTimer);this.previous.clear();
     clearTimeout(this.timer);clearTimeout(this.dueTimer);clearTimeout(this.prepTimeout);
     const t=this.turn;
     if(restore && this.scene.controlled && t?.committed && !t.sent)this.send({type:'response.create'});
     if(restore && this.channel)this.send({type:'session.update',session:{type:'realtime',
-      audio:{input:{turn_detection:{...vad,create_response:true}}}}});
+      audio:{input:{turn_detection:{...normalVad,create_response:true}}}}});
     this.channel?.removeEventListener('message',this.receive,true);
     this.channel?.removeEventListener('open',this.enable);
     this.channel=null;this.turn=null;this.queued=null;this.scene.controlled=false;

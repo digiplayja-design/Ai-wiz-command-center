@@ -9750,7 +9750,7 @@ app.post('/api/brain-voice/timing', korlixLiveConvoAgentRouteV1(
 ));
 
 // The signed iOS beta supplies its own UI. Serve a dedicated HTTPS origin document for WebRTC.
-for (const asset of ["portal.css", "portal.js", "office-stage.js", "office-native.js", "office-portrait.js", "office-turns.js"]) {
+for (const asset of ["portal.css", "portal.js", "office-stage.js", "office-native.js", "office-portrait.js", "office-turns.js", "reply-audio.js"]) {
   app.get("/api/live-convo/avatar-beta/" + asset, (_req, res) => {
     res.set("X-Content-Type-Options", "nosniff").sendFile(fileURLToPath(new URL("./rici_portal/" + asset, import.meta.url)));
   });

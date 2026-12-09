@@ -1,9 +1,10 @@
-import {OfficeTurns} from './office-turns.js';
-import {OfficeFilm, OfficeScene, officeService} from './office-stage.js?camera=2';
+import {OfficeTurns} from './office-turns.js?voice=3';
+import {ReplyAudio} from './reply-audio.js';
+import {OfficeFilm, OfficeScene, officeService} from './office-stage.js?camera=3';
 
 // The published iPad and Android shells already expose the call's status and final caller transcript.
 // The authenticated video connection grants the office endpoint a short-lived, same-origin cookie.
-export function addOfficeToCall(stage,channel) {
+export function addOfficeToCall(stage,channel,getReplyTrack) {
   const get=id=>document.getElementById(id);
   const controls=get('controls'), mute=get('mute'), status=get('status'), log=get('log');
   if (!controls || !mute || !status || !log) return;
@@ -11,7 +12,7 @@ export function addOfficeToCall(stage,channel) {
   const group=document.createElement('div'); group.className='rici-office-tools'; group.hidden=true;
   const button=document.createElement('button'); button.type='button'; button.className='secondary'; button.textContent='Try office visit';
   const note=document.createElement('span'); note.setAttribute('role','status'); group.append(button,note); controls.after(group);
-  let scene=null, turns=null, primedFilm=null, observer=null, timer=null, lastStatus='', lastUser='', talking=false, connected=false;
+  let scene=null, turns=null, backup=null, primedFilm=null, observer=null, timer=null, lastStatus='', lastUser='', talking=false, connected=false;
   get('start')?.addEventListener('click',()=>{
     if(connected)return;
     primedFilm?.destroy(); primedFilm=new OfficeFilm(layer,button); primedFilm.unlock();
@@ -46,7 +47,7 @@ export function addOfficeToCall(stage,channel) {
     reflect();
   }
   function detach(restore=false) {
-    turns?.close(restore);turns=null;
+    turns?.close(restore);turns=null;backup?.close();backup=null;
     observer?.disconnect(); observer=null; clearInterval(timer); timer=null;
     const old=scene; scene=null; old?.close(); group.hidden=true;
     lastStatus=''; lastUser=''; talking=false;
@@ -62,12 +63,24 @@ export function addOfficeToCall(stage,channel) {
     for(const node of [log,status])observer.observe(node,{childList:true,subtree:true,characterData:true});
     readTurn();
     turns=new OfficeTurns(current);
-    void current.prepare(()=>turns?.attach(channel?.())).then(enabled=>{
+    void current.prepare(()=>{
+      const track=getReplyTrack?.();
+      const player=track && Array.from(document.querySelectorAll('audio')).find(a=>a.srcObject?.getAudioTracks().includes(track));
+      if(player && current.view.ctx) {
+        backup=new ReplyAudio(player,get('avatar'),current.view.ctx,()=>{const sound=get('sound');if(sound)sound.hidden=false;});
+        backup.attach();turns.audio=backup;
+      }
+      turns?.attach(channel?.());
+    }).then(enabled=>{
       if(scene!==current)return;
       if(!enabled){detach(true);return;}
       timer=setInterval(reflect,1000);readTurn();
     });
   }
+  get('sound')?.addEventListener('click',event=>{
+    if(!backup || backup.route==='avatar')return;
+    event.stopImmediatePropagation();void backup.resume().then(()=>{get('sound').hidden=true;}).catch(()=>{get('sound').hidden=false;});
+  },true);
   button.onclick=()=>{if(scene&&!button.disabled)void scene.begin(true);};
   const calls=new MutationObserver(update);
   for(const node of [controls,mute])calls.observe(node,{attributes:true,attributeFilter:['hidden']});

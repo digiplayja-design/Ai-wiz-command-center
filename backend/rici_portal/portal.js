@@ -60,13 +60,13 @@ function paintRiciPortal(canvas, seconds, state, progress = 0) {
 (() => {
   // The installed shell constructs its Realtime client inside the signed app bundle.
   // Keep a reference to this page’s Korlix channel. Only an enabled office seat attaches a listener.
-  let conversation=null;
+  let conversation=null,conversationPeer=null;
   const peer=window.RTCPeerConnection?.prototype;
   if(peer?.createDataChannel){
     const create=peer.createDataChannel;
     peer.createDataChannel=function(label,...args){
       const channel=create.call(this,label,...args);
-      if(label==='oai-events')conversation=channel;
+      if(label==='oai-events'){conversation=channel;conversationPeer=this;}
       return channel;
     };
   }
@@ -79,7 +79,7 @@ function paintRiciPortal(canvas, seconds, state, progress = 0) {
     const label=document.createElement('span');label.className='rici-wordmark';label.textContent='K O R L I X';stage.append(label);
     start.textContent='Start video call with Rici';stage.append(start);
     const controls=document.getElementById('controls'), mute=document.getElementById('mute');
-    void import('./office-native.js').then(({addOfficeToCall})=>addOfficeToCall(stage,()=>conversation)).catch(()=>{});
+    void import('./office-native.js').then(({addOfficeToCall})=>addOfficeToCall(stage,()=>conversation,()=>conversationPeer?.getReceivers().find(r=>r.track?.kind==='audio')?.track)).catch(()=>{});
     const reduced=matchMedia('(prefers-reduced-motion: reduce)');
     let frame=0, began=performance.now(), mode='', last=-100;
     const sync=()=>{

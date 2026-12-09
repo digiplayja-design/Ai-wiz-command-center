@@ -1,5 +1,5 @@
-// Keep Rici's original video pixels. Remove only the neutral studio backdrop
-// connected to the left and right edges of each scan line.
+// Key the neutral studio surround up to the opaque body of the portrait.
+// Loose hair stays in the foreground, with the office visible through its openings.
 function neutral(r, g, b) {
   return g > 138 && r > 140 && b > 120 && Math.max(r,g,b)-Math.min(r,g,b)<73;
 }
@@ -8,18 +8,35 @@ export function cutStudioBackdrop(pixels,width,height) {
   const other=(Math.floor(height*.24)*width+Math.floor(width*.96))*4;
   if(!neutral(...pixels.subarray(sample,sample+3)) || !neutral(...pixels.subarray(other,other+3))) return null;
 
-  // Some Anam streams include a provider mark in the bottom right. Copy its
-  // original picture area over the final composition if ink is present there.
-  const markX=Math.floor(width*.875), markY=Math.floor(height*.87);
-  let ink=0, paper=0;
-  for(let y=markY;y<height;y+=2) {
-    for(let x=markX;x<width;x+=2) {
-      const i=(y*width+x)*4;
-      if(pixels[i+1]<126)ink++;
-      if(neutral(pixels[i],pixels[i+1],pixels[i+2]))paper++;
+  // The provider wordmark occupies a small area beside the jacket. Check for
+  // ink across the actual lettering before extracting it from the studio paper.
+  const markX=Math.floor(width*.887),markY=Math.floor(height*.882);
+  const markW=Math.max(1,Math.ceil(width*.10)),markH=Math.max(1,Math.ceil(height*.092));
+  let ink=0,paper=0,inkLeft=markW,inkRight=-1;
+  for(let y=0;y<markH;y+=2)for(let x=0;x<markW;x+=2) {
+    const i=((markY+y)*width+markX+x)*4,r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+    if(g<148 && Math.max(r,g,b)-Math.min(r,g,b)<44 && r+9>=b) {
+      ink++;inkLeft=Math.min(inkLeft,x);inkRight=Math.max(inkRight,x);
+    }else if(neutral(r,g,b))paper++;
+  }
+  const watermark=ink>Math.max(3,markW*markH*.012) && paper>ink*1.6 && inkRight-inkLeft>markW*.48;
+  const lettering=watermark?new Uint8ClampedArray(markW*markH*4):null;
+  if(lettering) {
+    for(let y=0;y<markH;y++) {
+      const row=(markY+y)*width*4, paperY=pixels[row+(width-1)*4+1];
+      for(let x=0;x<markW;x++) {
+        const i=row+(markX+x)*4,out=(y*markW+x)*4;
+        const darkness=paperY-pixels[i+1];
+        if(darkness<=22 || pixels[i]+15<pixels[i+2])continue;
+        const alpha=Math.min(1,(darkness-22)/105);
+        lettering[out]=pixels[i];lettering[out+1]=pixels[i+1];lettering[out+2]=pixels[i+2];
+        lettering[out+3]=Math.round(alpha*255);
+      }
     }
   }
-  const watermark=ink>4 && paper>ink*2;
+  // A fine curl crosses a scan line for just a few pixels. Keep the strand,
+  // then continue keying the pale opening until a solid run of face or jacket.
+  const coreRun=Math.max(3,Math.min(15,Math.round(width*.019)));
   for(let y=0;y<height;y++) {
     const row=y*width*4, end=row+(width-1)*4;
     const left=neutral(pixels[row],pixels[row+1],pixels[row+2])?row:sample;
@@ -38,11 +55,16 @@ export function cutStudioBackdrop(pixels,width,height) {
     for(let side=1;side>=-1;side-=2) {
       const guide=side===1?left:right;
       const red=pixels[guide], green=pixels[guide+1], blue=pixels[guide+2];
+      let solid=0;
       for(let x=side===1?0:width-1; x>=0 && x<width; x+=side) {
         const i=row+x*4;
-        const inMark=watermark && x>=markX && y>=markY;
+        const inMark=watermark && x>=markX && x<markX+markW && y>=markY && y<markY+markH;
         const difference=Math.max(Math.abs(pixels[i]-red),Math.abs(pixels[i+1]-green),Math.abs(pixels[i+2]-blue));
-        if(!inMark && difference>=82 && pixels[i+3]===255)break;
+        if(!inMark && difference>=82 && pixels[i+3]===255) {
+          if(++solid>=coreRun)break;
+          continue;
+        }
+        solid=0;
         if(inMark)pixels[i+3]=0;else if(pixels[i+3]===255)removeBackdrop(i,red,green,blue,difference);
       }
     }
@@ -62,7 +84,7 @@ export function cutStudioBackdrop(pixels,width,height) {
     if(y<height*.56){upperRows++;centerSum+=(first+last)/2;}
   }
   if(occupiedRows*step<height*.2 || upperRows*step<height*.07)return null;
-  return {watermark,markX,markY,center:centerSum/upperRows/width};
+  return {watermark,markX,markY,markW,markH,lettering,center:centerSum/upperRows/width};
 }
 
 // If the provider changes its backdrop, a detailed original frame can still
@@ -129,6 +151,7 @@ export class OfficePortrait {
     canvas.setAttribute('aria-hidden','true');this.layer.before(canvas);
     const raw=document.createElement('canvas'),foreground=document.createElement('canvas');
     const draw=canvas.getContext('2d'),source=raw.getContext('2d',{willReadFrequently:true}),cutout=foreground.getContext('2d');
+    const mark=document.createElement('canvas'),ink=mark.getContext('2d');
     const probe=document.createElement('canvas');probe.width=12;probe.height=300;
     const check=probe.getContext('2d',{willReadFrequently:true});
     if(draw && source && cutout && check) {
@@ -172,6 +195,10 @@ export class OfficePortrait {
             usable=!!mask || detailed;
             if(mask) {
               cutout.putImageData(image,0,0);
+              if(mask.lettering && ink) {
+                if(mark.width!==mask.markW || mark.height!==mask.markH){mark.width=mask.markW;mark.height=mask.markH;}
+                ink.putImageData(new ImageData(mask.lettering,mask.markW,mask.markH),0,0);
+              }
               // Keep natural head movements in place. Reframe only if the
               // incoming camera switches to a substantially different layout.
               if(anchor===undefined || Math.abs(anchor-mask.center)>.15)anchor=mask.center;
@@ -190,9 +217,10 @@ export class OfficePortrait {
             const strip=check.getImageData(0,0,probe.width,probe.height);
             if(!matchesForeground(strip,image,left,540-h,h/image.height)){this.report('native');return;}
           } catch {this.report('native');return;}
-          if(mask.watermark) {
-            const sx=.881,sy=.885,sw=.115,sh=.094,mw=80,mh=mw*sh*raw.height/(sw*raw.width);
-            draw.drawImage(raw,sx*raw.width,sy*raw.height,sw*raw.width,sh*raw.height,952-mw,532-mh,mw,mh);
+          if(mask.watermark && ink) {
+            const mw=76,mh=mw*mark.height/mark.width;
+            draw.save();draw.shadowColor='#fff';draw.shadowBlur=2;
+            draw.drawImage(mark,952-mw,532-mh,mw,mh);draw.restore();
           }
           this.report('office');
         } catch {processedKey=undefined;this.report('waiting');}

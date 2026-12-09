@@ -1,5 +1,5 @@
 // Shared by the installed video-call portal and the private Live Convo web app.
-import {OfficePortrait} from './office-portrait.js?camera=2';
+import {OfficePortrait} from './office-portrait.js?camera=3';
 const cooldown = 180000;
 const thinkBeat = 1300;
 const consultationStartsAt = 58/24; // Ricardo looks up after Rici finishes walking to his desk.

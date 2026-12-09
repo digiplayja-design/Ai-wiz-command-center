@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {OfficeFilm, OfficeScene, businessQuestion} from '../rici_portal/office-stage.js';
 import {OfficeTurns} from '../rici_portal/office-turns.js';
+import {ReplyAudio} from '../rici_portal/reply-audio.js';
 import {officeAccess, mountOfficeRoutes} from '../rici_portal/office_routes.mjs';
 import {cutStudioBackdrop, hasPictureDetail, matchesForeground, OfficePortrait} from '../rici_portal/office-portrait.js';
 
@@ -301,4 +302,87 @@ test('a deep turn that is still pending when the interval expires visits at the 
   c.event({type:'response.done',response:{id:'only-this-reply',status:'cancelled',metadata:{korlix_office_turn:'pending'},output:[]}});
   for(let i=0;i<3;i++){f.view.current.ended();await drain();}
   assert.equal(c.replies().length,2);c.control.close();f.scene.close();
+});
+
+test('a finalized audio item or transcript starts one audible reply without a separate commit',async()=>{
+  const f=fixture();await f.scene.prepare();const c=joined(f);
+  c.event({type:'conversation.item.done',item:{type:'message',role:'user',id:'spoken',content:[{type:'input_audio',transcript:'Can you hear me?'}]}});
+  c.event({type:'conversation.item.input_audio_transcription.completed',item_id:'spoken',transcript:'Can you hear me?'});
+  c.event({type:'input_audio_buffer.committed',item_id:'spoken'});
+  await drain();
+  assert.equal(c.replies().length,1);
+  assert.deepEqual(c.replies()[0].response.output_modalities,['audio']);
+  c.event({type:'conversation.item.input_audio_transcription.completed',item_id:'second',transcript:'Hello again.'});
+  c.event({type:'conversation.item.input_audio_transcription.completed',item_id:'spoken',transcript:'Can you hear me?'});
+  await drain();assert.deepEqual(c.replies().map(m=>m.response.metadata.korlix_office_turn),['spoken','second']);
+  c.control.close();f.scene.close();
+});
+test('a stopped voice turn survives a missing commit and excludes camera or typed items',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const f=fixture();await f.scene.prepare();const c=joined(f);
+  c.event({type:'conversation.item.added',item:{type:'message',role:'user',id:'photo',content:[{type:'input_image'}]}});
+  c.event({type:'input_audio_buffer.speech_stopped',item_id:'voice'});
+  t.mock.timers.tick(1350);await drain();assert.equal(c.replies().length,1);
+  c.event({type:'input_audio_buffer.committed',item_id:'voice'});await drain();assert.equal(c.replies().length,1);
+  c.control.close();f.scene.close();
+});
+test('a rejected optional tool request retries once for the same caller and a text-only completion cannot loop',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const f=fixture();await f.scene.prepare();const c=joined(f);
+  c.ask('mic','I have two offers in hand.');await drain();
+  const [request]=c.replies();assert(request.response.tools && request.event_id);
+  c.event({type:'error',error:{event_id:request.event_id,code:'invalid_request_error'}});
+  t.mock.timers.tick(351);await drain();
+  assert.equal(c.replies().length,2);assert.equal(c.replies()[1].response.tools,undefined);
+  c.event({type:'response.done',response:{metadata:{korlix_office_turn:'mic'},status:'completed',output:[]}});
+  await drain();assert.equal(c.replies().length,2);
+  c.control.close();f.scene.close();
+});
+test('thin curls keep their ink while studio-colored pockets between the curls and jaw are transparent',()=>{
+  const w=200,h=130,data=new Uint8ClampedArray(w*h*4),at=(x,y)=>(w*y+x)*4;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)data.set([232,218,205,255],at(x,y));
+  for(let y=7;y<h;y++)for(let x=65;x<=134;x++)data.set([142,82,50,255],at(x,y));
+  for(let y=35;y<82;y++)for(const x of [53,54,145,146])data.set([49,35,33,255],at(x,y));
+  for(const [x,y] of [[86,50],[103,50],[92,106]])data.set([232,218,205,255],at(x,y));
+  const m=cutStudioBackdrop(data,w,h);assert(m);assert.equal(m.watermark,false);
+  for(const x of [58,140])assert.equal(data[at(x,59)+3],0);
+  for(const x of [53,54,145,146])assert.equal(data[at(x,59)+3],255);
+  for(const [x,y] of [[86,50],[103,50],[92,106]])assert.deepEqual([...data.slice(at(x,y),at(x,y)+4)],[232,218,205,255]);
+});
+
+function replySpeakers() {
+  const element=muted=>({muted,paused:false,play:async()=>{},srcObject:{getAudioTracks:()=>[{}]}});
+  function node() {
+    return {connect(next){return next;},disconnect(){this.disconnected=true;},gain:{value:0},delayTime:{value:0},
+      level:0,getFloatTimeDomainData(buffer){buffer.fill(this.level);}};
+  }
+  const context={currentTime:0,state:'running',destination:node(),createMediaStreamSource:node,createGain:node,
+    createDelay:node,createAnalyser:node,resume:async()=>{}};
+  const audio=new ReplyAudio(element(true),element(false),context);
+  audio.attach();return audio;
+}
+test('original voice waits for the avatar, survives a silent return and flushes on barge-in',()=>{
+  const audio=replySpeakers();
+  try{
+    audio.expect('first');audio.outputStarted();
+    audio.returnMeter.level=.1;audio.check(); // Tail of an earlier reply.
+    audio.returnMeter.level=0;audio.originalMeter.level=.2;audio.check();
+    audio.context.currentTime=.5;audio.check();assert.equal(audio.gain.gain.value,0);
+    audio.context.currentTime=.84;audio.check();
+    assert.equal(audio.route,'delayed');assert(audio.avatar.muted);assert(audio.player.muted);
+    assert.equal(audio.gain.gain.value,1);const oldDelay=audio.delay;
+    audio.interrupt();assert.equal(audio.gain.gain.value,0);assert(oldDelay.disconnected);
+    audio.expect('next');assert.equal(audio.gain.gain.value,1);assert(audio.avatar.muted);
+  }finally{audio.close();}
+});
+test('a healthy synchronized return remains the only speaker and suspended audio recovers on the original track',async()=>{
+  const audio=replySpeakers();
+  try{
+    audio.expect('first');audio.outputStarted();audio.originalMeter.level=.15;audio.check();
+    audio.context.currentTime=.2;audio.returnMeter.level=.1;audio.check();audio.context.currentTime=1.5;audio.check();
+    assert.equal(audio.route,'avatar');assert.equal(audio.gain.gain.value,0);assert(!audio.avatar.muted);
+    audio.interrupt();audio.context.state='suspended';audio.expect('next');audio.outputStarted();
+    assert.equal(audio.route,'native');assert(audio.avatar.muted);assert(!audio.player.muted);
+    audio.interrupt();assert(audio.player.muted);await audio.resume();assert(!audio.player.muted);
+  }finally{audio.close();}
 });
