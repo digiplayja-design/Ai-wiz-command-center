@@ -692,7 +692,7 @@ workflows:
       - /tmp/xcodebuild_logs/*.log
 
   holiday-production-record:
-    name: Read holiday App Store production record
+    name: Read Korlix AI App Store production record
     instance_type: mac_mini_m2
     max_build_duration: 10
     integrations:
@@ -705,33 +705,68 @@ workflows:
     scripts:
       - *korlix_hub_ios_metadata_guard
       - *korlix_hub_ios_tools
-      - name: Read public and holiday iOS versions and attached builds
+      - name: Verify the public build and storefront availability
         script: |
           cd scripts
           python3 - <<'PY'
-          from verify_internal_testflight import Apple, report_store
-          api=Apple()
-          report_store(api, '12.0.8')
+          from collections import defaultdict
+          from time import sleep
           from urllib.parse import quote, urlsplit
-          from verify_internal_testflight import APP, ROOT, resource_id
-          versions=api.rows('/apps/'+APP+'/appStoreVersions', **{'filter[platform]':'IOS'})
-          holiday=next(item for item in versions if item['attributes']['versionString']=='12.0.8')
-          rel=api.request('GET', ROOT+'/appStoreVersions/'+resource_id(holiday,'appStoreVersions')+'/appStoreVersionPhasedRelease')
-          if rel.status_code==200:
-              phase=rel.json()['data']
-              print('Phased rollout:',phase['attributes'] if phase else 'none')
-          else: print('Phase relationship HTTP',rel.status_code)
-          app_availability=api.read('/apps/'+APP+'/appAvailabilityV2')
-          path='/v2/appAvailabilities/'+quote(app_availability['id'],safe='')+'/territoryAvailabilities'
-          url='https://api.appstoreconnect.apple.com'+path+'?include=territory&limit=200'
-          enabled=[]
+          
+          import requests
+          
+          from verify_internal_testflight import APP, ROOT, Apple, report_store, resource_id
+          
+          version = "12.0.9"
+          api = Apple()
+          report_store(api, version)
+          item, = api.rows(f"/apps/{APP}/appStoreVersions", **{
+              "filter[platform]": "IOS",
+              "filter[versionString]": version,
+          })
+          vid = resource_id(item, "appStoreVersions")
+          phase = api.request("GET", ROOT + f"/appStoreVersions/{vid}/appStoreVersionPhasedRelease")
+          if phase.status_code == 200:
+              record = phase.json()["data"]
+              print("Phased release:", record["attributes"]["phasedReleaseState"] if record else "none")
+          elif phase.status_code == 404:
+              print("No phased release record (HTTP 404).")
+          else:
+              phase.raise_for_status()
+          
+          availability = api.read(f"/apps/{APP}/appAvailabilityV2")
+          path = "/v2/appAvailabilities/" + quote(availability["id"], safe="") + "/territoryAvailabilities"
+          url = "https://api.appstoreconnect.apple.com" + path + "?include=territory&limit=200"
+          seen = set()
+          groups = defaultdict(list)
           while url:
-              parts=urlsplit(url)
-              assert parts.scheme=='https' and parts.hostname=='api.appstoreconnect.apple.com' and parts.path==path
-              page=api.request('GET',url)
-              page.raise_for_status()
-              body=page.json()
-              enabled.extend(v['relationships']['territory']['data']['id'] for v in body['data'] if v['attributes']['available'])
-              url=body.get('links',{}).get('next')
-          print('Enabled territories:',len(enabled),','.join(sorted(enabled)))
+              parts = urlsplit(url)
+              if (parts.scheme, parts.netloc, parts.path) != ("https", "api.appstoreconnect.apple.com", path) or url in seen:
+                  raise ValueError("Unexpected territory pagination.")
+              seen.add(url)
+              response = api.request("GET", url)
+              response.raise_for_status()
+              page = response.json()
+              for row in page["data"]:
+                  attrs = row["attributes"]
+                  selection = "Selected" if attrs["available"] else "Unselected"
+                  statuses = ", ".join(sorted(attrs.get("contentStatuses") or [])) or "no status"
+                  territory = row["relationships"]["territory"]["data"]["id"]
+                  groups[(selection, statuses)].append(territory)
+              url = page.get("links", {}).get("next")
+          
+          for (selection, status), markets in sorted(groups.items()):
+              detail = " " + ",".join(sorted(markets)) if status != "AVAILABLE" else ""
+              print(f"{selection} / {status}: {len(markets)}{detail}")
+          
+          # Use the public catalog independently from the authenticated release record.
+          for country in ("us", "gb", "ca", "af", "cn"):
+              try:
+                  response = requests.get("https://itunes.apple.com/lookup", params={"id": APP, "country": country}, timeout=12)
+                  response.raise_for_status()
+                  records = [r for r in response.json()["results"] if str(r.get("trackId")) == APP]
+                  print(f"Public {country.upper()}: " + (records[0]["version"] if records else "no listing"))
+              except (requests.RequestException, ValueError, KeyError) as exc:
+                  print(f"Public {country.upper()}: lookup unavailable ({type(exc).__name__})")
+              sleep(3.2)
           PY
