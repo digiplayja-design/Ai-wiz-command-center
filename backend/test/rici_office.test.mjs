@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {OfficeScene, businessQuestion} from '../rici_portal/office-stage.js';
+import {OfficeFilm, OfficeScene, businessQuestion} from '../rici_portal/office-stage.js';
 import {OfficeTurns} from '../rici_portal/office-turns.js';
 import {officeAccess, mountOfficeRoutes} from '../rici_portal/office_routes.mjs';
 import {cutStudioBackdrop, OfficePortrait} from '../rici_portal/office-portrait.js';
@@ -30,12 +30,33 @@ test('compositing preserves the received face and clothing and declines a differ
   for(let i=0;i<pixels.length;i+=4)pixels.set([223,212,198,255],i);
   for(let y=10;y<h;y++)for(let x=33;x<67;x++)pixels.set([106,65,43,255],at(x,y));
   pixels.set([223,212,198,255],at(50,34));
+  pixels.set([222,211,197,255],at(40,34));
+  pixels.set([226,215,200,255],at(61,34));
   pixels.set([223,212,198,255],at(50,64));
   assert(cutStudioBackdrop(pixels,w,h));
   assert.equal(read(4,42)[3],0);assert.deepEqual(read(41,40),[106,65,43,255]);
   assert.deepEqual(read(50,34),[223,212,198,255]);assert.deepEqual(read(50,64),[223,212,198,255]);
+  assert.deepEqual(read(40,34),[222,211,197,255]);assert.deepEqual(read(61,34),[226,215,200,255]);
   const different=new Uint8ClampedArray(w*h*4).fill(88);
   assert.equal(cutStudioBackdrop(different,w,h),null);assert(different.every(v=>v===88));
+});
+test('a decoder delay between desk shots never exposes the caller-facing video',async t=>{
+  const old=Object.getOwnPropertyDescriptor(globalThis,'document'),sampled=[];
+  const canvas={setAttribute(){},getContext:()=>({drawImage:frame=>sampled.push(frame)})};
+  Object.defineProperty(globalThis,'document',{value:{createElement:()=>canvas},configurable:true});
+  t.after(()=>{if(old)Object.defineProperty(globalThis,'document',old);else delete globalThis.document;});
+  const makeClip=()=>({readyState:3,paused:true,play(){this.paused=false;return Promise.resolve();},
+    pause(){this.paused=true;},requestVideoFrameCallback(cb){this.present=cb;}});
+  const film=new OfficeFilm({hidden:true,append(){}}),visit=makeClip(),hold=makeClip(),back=makeClip();
+  film.clips={visit,hold,return:back};
+  const noop=()=>{};
+  await film.play('visit',0,noop,noop);visit.onplaying();
+  await film.play('hold',0,noop,noop);hold.onplaying();
+  assert.equal(sampled.at(-1),visit);assert.equal(canvas.hidden,false);
+  visit.present();assert.equal(canvas.hidden,false);assert.equal(film.layer.hidden,false);
+  hold.present();assert.equal(canvas.hidden,true);
+  await film.play('return',0,noop,noop);assert.equal(sampled.at(-1),hold);assert.equal(canvas.hidden,false);
+  back.onplaying();back.present();assert.equal(canvas.hidden,true);assert.equal(film.layer.hidden,false);
 });
 test('the working room loops silently, resumes after a pause, and releases its movie on hang-up',async t=>{
   const parents=new Map(),elements=[];
@@ -61,6 +82,24 @@ test('the working room loops silently, resumes after a pause, and releases its m
   await assert.rejects(fetch(url));
   doc.dispatchEvent(new Event('pointerdown'));assert(room.paused);
 });
+test('after one listening performance a long pause stays with the live Anam camera',t=>{
+  const saved=new Map(),frames=[],doc=new EventTarget();let plays=0;
+  const video={paused:true,setAttribute(){},play(){this.paused=false;plays++;return Promise.resolve();},
+    pause(){this.paused=true;},load(){},remove(){},removeAttribute(){}};
+  doc.createElement=()=>video;
+  const globals={document:doc,requestAnimationFrame:fn=>frames.push(fn),cancelAnimationFrame:()=>{}};
+  for(const [key,value] of Object.entries(globals)){
+    saved.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{value,configurable:true});
+  }
+  t.after(()=>{for(const [key,value] of saved){if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key];}});
+  const film=new OfficeFilm({before(){},hidden:true});film.portrait={listening:false,close(){}};
+  film.listening=true;film.loadListener(new Blob(['listen']));video.onplaying();
+  assert.equal(plays,1);assert.equal(film.portrait.listening,true);
+  video.paused=true;video.onended();while(frames.length)frames.shift()();
+  film.deskPose();doc.dispatchEvent(new Event('pointerdown'));
+  assert.equal(video.hidden,true);assert.equal(film.portrait.listening,false);assert.equal(plays,1);
+  film.destroy();
+});
 test('unmanaged calls cancel unstarted fallback visits and ignore unrelated turns',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const {scene,clips}=fixture();await scene.prepare();
@@ -74,7 +113,8 @@ test('the first real step starts the lock; a silent consultation returns and a f
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const {view,scene,clips,steps}=fixture();await scene.prepare();await scene.begin(true);assert.equal(scene.remaining(),0);
   await view.current.ended();await drain();assert.deepEqual(clips,['cue','visit']);assert.equal(steps.length,2);assert.equal(steps[0][0],steps[1][0]);assert.equal(steps[1][1],true);
-  view.current.progress(2.6);assert.equal(scene.phase,'hold');scene.hearing('q');scene.thinking('q','Help with our pricing.');scene.answer();
+  view.current.progress(1.9);assert.equal(scene.phase,'walking');view.current.progress(2.6);assert.equal(scene.phase,'hold');
+  scene.hearing('q');scene.thinking('q','Help with our pricing.');scene.answer();
   assert.deepEqual(clips,['cue','visit','return']);view.current.ended();scene.hearing('f');scene.thinking('f','What about sales?');
   t.mock.timers.tick(179999);await drain();assert.equal(await scene.begin(true),false);
   t.mock.timers.tick(1);await scene.begin(true);assert.equal(clips.at(-1),'cue');scene.close();
@@ -164,6 +204,23 @@ test('a delayed private draft releases exactly one spoken answer after the retur
   assert(call.messages.some(x=>x.type==='response.cancel' && x.response_id==='draft'));
   call.event({type:'response.done',response:{id:'draft',status:'cancelled',output:[],metadata:{korlix_office_turn:'long',korlix_office_stage:'prepare'}}});
   assert.equal(call.replies().length,1);
+  call.control.close();f.scene.close();
+});
+test('a caller adding a detail at the desk keeps the same shot through the return and gets one reply',async()=>{
+  const f=fixture();await f.scene.prepare();const call=joined(f);
+  call.ask('first','Should we simplify our pricing tiers?');await drain();
+  f.view.current.ended();await drain();const shot=f.view.current;
+  shot.progress(4);assert.equal(f.scene.phase,'hold');
+  call.ask('detail','Most of them use the free trial.');await drain();
+  assert.equal(f.view.current,shot);assert.equal(f.scene.phase,'hold');
+  f.scene.answer();assert.equal(f.view.current,shot);
+  assert.equal(call.replies().length,0);
+  shot.ended();await drain();assert.equal(f.scene.phase,'return');
+  call.ask('last','And they usually use an iPad.');await drain();
+  assert.equal(f.scene.phase,'return');assert.equal(call.replies().length,0);
+  f.view.current.ended();await drain();assert.equal(f.scene.phase,'idle');
+  assert.deepEqual(f.clips,['cue','visit','return']);
+  assert.deepEqual(call.replies().map(x=>x.response.metadata.korlix_office_turn),['last']);
   call.control.close();f.scene.close();
 });
 test('a model-requested consultation on an implicit decision finishes before the spoken reply',async()=>{

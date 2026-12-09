@@ -137,8 +137,10 @@ export class OfficeTurns {
       (!turn.text && recent && turn.stopped-turn.started>=6500);
     if(wants)this.lastBusiness=Date.now();
     const manual=this.scene.manual && this.scene.phase!=='idle';
+    const alreadyAtDesk=this.scene.stepped && this.scene.phase!=='idle';
     const remaining=this.scene.remaining();
-    if(manual || (wants && !remaining))await this.scene.consult(turn.id,()=>this.prepareReply(turn));
+    if(manual || alreadyAtDesk || (wants && !remaining))
+      await this.scene.consult(turn.id,wants?()=>this.prepareReply(turn):undefined);
     else if(wants && remaining){
       // If this same question is still unanswered when its three minutes expire, reconsider
       // it there. During the rest of the interval, let ordinary follow-ups answer immediately.
@@ -148,7 +150,7 @@ export class OfficeTurns {
     if(this.turn!==turn || !this.scene.controlled)return;
     // Common business decisions go straight into the visit. For less obvious wording, Rici
     // can request the same visit herself before speaking. No extra model call for ordinary answers.
-    this.request(turn,!wants && !manual && !this.scene.remaining() && mayAskForReview(turn.text));
+    this.request(turn,!wants && !manual && !alreadyAtDesk && !this.scene.remaining() && mayAskForReview(turn.text));
   }
   prepareReply(turn){
     if(this.activeResponse || turn!==this.turn || this.channel?.readyState!=='open')return;

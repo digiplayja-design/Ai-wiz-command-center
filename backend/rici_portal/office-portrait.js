@@ -33,16 +33,8 @@ export function cutStudioBackdrop(pixels,width,height) {
         pixels[i+2]=(pixels[i+2]-blue*(1-alpha))/alpha;
       }
     }
-    // Background can also peek through the loose curls. Protect the central
-    // face, eyes, teeth and clothing, keeping the received pixels intact.
-    if(y<height*.64){
-      for(let x=Math.floor(width*.24);x<=width*.76;x++){
-        if(x>width*.427 && x<width*.573 && y>height*.16)continue;
-        const i=row+x*4,guide=x<width/2?left:right;
-        const difference=Math.max(Math.abs(pixels[i]-pixels[guide]),Math.abs(pixels[i+1]-pixels[guide+1]),Math.abs(pixels[i+2]-pixels[guide+2]));
-        if(difference<59 && pixels[i+1]>148)removeBackdrop(i,pixels[guide],pixels[guide+1],pixels[guide+2],difference);
-      }
-    }
+    // Work inwards from the outside edges only. Light eyelids, eye whites,
+    // highlights and the blouse all belong to the original performance.
     for(let side=1;side>=-1;side-=2) {
       const guide=side===1?left:right;
       const red=pixels[guide], green=pixels[guide+1], blue=pixels[guide+2];
@@ -97,10 +89,17 @@ export class OfficePortrait {
         const mask=cutStudioBackdrop(image.data,width,height);
         if(!mask){canvas.hidden=true;return;}
         source.putImageData(image,0,0);
-        draw.drawImage(room,0,0,960,540);
-        // Leave the writing hand and the open ledger visible beside Rici.
+        // Only the silhouette is sampled at reduced resolution. Draw the
+        // actual live frame at display resolution, with its eyes and face intact.
         const h=544,w=h*width/height,x=189-w/2;
+        draw.clearRect(0,0,960,540);
+        draw.save();
+        draw.drawImage(video,x,540-h,w,h);
+        draw.globalCompositeOperation='destination-in';
         draw.drawImage(frame,x,540-h,w,h);
+        draw.globalCompositeOperation='destination-over';
+        draw.drawImage(room,0,0,960,540);
+        draw.restore();
         if(mask.watermark) {
           const sx=.881,sy=.885,sw=.115,sh=.094, mw=80,mh=mw*sh*video.videoHeight/(sw*video.videoWidth);
           draw.drawImage(video,sx*video.videoWidth,sy*video.videoHeight,sw*video.videoWidth,sh*video.videoHeight,952-mw,532-mh,mw,mh);

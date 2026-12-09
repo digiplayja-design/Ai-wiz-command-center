@@ -2,6 +2,7 @@
 import {OfficePortrait} from './office-portrait.js';
 const cooldown = 180000;
 const thinkBeat = 1300;
+const consultationStartsAt = 58/24; // Ricardo looks up after Rici finishes walking to his desk.
 const business = /\b(business|compan(?:y|ies)|customer(?:s)?|client(?:s)?|revenue|sales|profit(?:s|able|ability)?|cash[ -]?flow|pric(?:ing|es?|ed)|margin(?:s)?|budget(?:s|ing)?|costs?|market(?:ing)?|launch|rollout|sign[ -]?up|onboard(?:ing)?|free trial|conversion|retention|hiring|staff(?:ing)?|employees?|payroll|supplier|vendor|operations|contracts?|inventory|invoices?|churn|fundrais(?:e|ing)|investors?|break[ -]?even|subscription(?:s)?|acquisition|partnership|enterprises?|entreprise|negocio|ventas|strategy|strategic|runway|cash reserves?|stockroom|expansion|headcount|advertis(?:e|ing)|competi(?:tion|tors?)|suppl(?:y|ies)|financ(?:e|ing|ial)|projections?|trade[ -]?offs?|funding|start[ -]?ups?|products?|customers?|storefront|campaign|pre[ -]?orders?|pricing tiers?|teams?)\b/i;
 const declines = /\b(?:don['’]?t|do not|no need to|without)\s+(?:go\s+)?(?:ask(?:ing)?|consult(?:ing)?|check(?:ing)?|visit(?:ing)?|talk(?:ing)?)\b/i;
 const explicitConsult = /\b(?:consult(?:\s+with)?|ask|check\s+with|talk\s+to|go\s+(?:see|to))\s+(?:(?:your|my|the)\s+)?(?:boss|ricardo)\b/i;
@@ -66,7 +67,7 @@ export class OfficeScene {
   idle() {
     if (this.reservation && !this.stepped) void this.service.step(this.reservation,false,true).catch(()=>{});
     this.reservation=null; this.atDesk=false;this.onVisitStarted=null;
-    const release=this.afterReturn; this.afterReturn=null; clearTimeout(this.visitTimeout);
+    const release=this.afterReturn; this.afterReturn=null; this.visitFinished=null; clearTimeout(this.visitTimeout);
     ++this.generation; this.cancelTimer(); this.manual=false; this.stepped=false;
     this.view.stop(); this.setPhase('idle'); this.showDesk(); release?.();
   }
@@ -77,8 +78,11 @@ export class OfficeScene {
     this.cancelTimer();
     // In the hands-on trial the first question can be asked during the silent close-up.
     const acceptingManual=this.phase==='hold' && this.manual && !this.afterReturn;
-    if (this.phase!=='idle' && !acceptingManual) this.idle();
-    this.manual=acceptingManual; this.turn={id,hearing:true,text:'',endedAt:null,answered:false};
+    // If the caller adds something while Rici is across the room, hear it from
+    // there and keep the camera with her until she physically walks back.
+    if (this.phase!=='idle' && !this.stepped && !acceptingManual) this.idle();
+    if(!this.stepped)this.manual=acceptingManual;
+    this.turn={id,hearing:true,text:'',endedAt:null,answered:false};
   }
   thinking(id, text) {
     if (!this.turn) this.hearing(id);
@@ -102,15 +106,15 @@ export class OfficeScene {
   async consult(id,onStarted) {
     if (!this.available && !(await this.preparation)) return;
     if (!this.available || this.turn?.id!==id) return;
-    if (this.phase!=='idle' && !this.manual) return;
+    if (this.phase!=='idle' && !this.manual && !this.stepped) return;
     if (this.phase==='idle' && this.remaining()) return;
-    return new Promise(resolve=>{
-      this.afterReturn=resolve;
-      // If a decoder stalls or the network disconnects, release this turn exactly once.
-      this.visitTimeout=setTimeout(()=>this.idle(),22000);
-      if(this.phase==='idle'){this.onVisitStarted=onStarted;void this.begin(false);}
-      else {onStarted?.();if(this.atDesk)this.returnToCaller();}
-    });
+    if(this.visitFinished){if(this.phase!=='return')onStarted?.();return this.visitFinished;}
+    const finished=this.visitFinished=new Promise(resolve=>{this.afterReturn=resolve;});
+    // If a decoder stalls or the network disconnects, release the waiting turns.
+    this.visitTimeout=setTimeout(()=>this.idle(),22000);
+    if(this.phase==='idle'){this.onVisitStarted=onStarted;void this.begin(false);}
+    else {onStarted?.();if(this.atDesk)this.returnToCaller();}
+    return finished;
   }
   async begin(manual) {
     if (!this.available || this.phase!=='idle' || this.remaining()) return false;
@@ -141,7 +145,7 @@ export class OfficeScene {
         this.stepped=true; this.reservation=null; this.nextVisit=Date.now()+cooldown; this.onChange();
         void this.service.step(visit,true).then(result=>this.syncClock(result)).catch(()=>{});
       },()=>this.hold(token), time=>{
-        if (token===this.generation && time>=0.875 && this.phase==='walking') this.setPhase('hold');
+        if (token===this.generation && time>=consultationStartsAt && this.phase==='walking') this.setPhase('hold');
       });
     } catch { if (token===this.generation) this.idle(); }
   }
@@ -156,6 +160,7 @@ export class OfficeScene {
     if (this.turn) this.turn.answered=true;
     this.cancelTimer();
     if (this.phase==='idle') { this.view.stop(); this.onChange(); return; }
+    if (this.controlled && this.afterReturn) return;
     if (this.phase==='return') return;
     if (!this.stepped) { this.idle(); return; }
     this.returnToCaller();
@@ -203,14 +208,22 @@ export class OfficeFilm {
   loadListener(blob) {
     if(this.closed)return;
     const video=this.listener=document.createElement('video');
-    video.className='rici-office-listener';video.muted=video.defaultMuted=true;video.loop=true;
+    video.className='rici-office-listener';video.muted=video.defaultMuted=true;
     video.playsInline=true;video.setAttribute('playsinline','');video.setAttribute('aria-hidden','true');video.hidden=true;
     video.preload='auto';video.src=URL.createObjectURL(blob);this.urls.push(video.src);this.layer.before(video);
     this.resumeListener=()=>{
-      if(this.listening && !this.tail && !this.closed && !document.hidden && video.paused)
+      if(this.listening && !this.listenerFinished && !this.tail && !this.closed && !document.hidden && video.paused)
         void video.play().catch(()=>{});
     };
     video.onplaying=()=>{if(this.listening && !this.closed){video.hidden=false;if(this.portrait)this.portrait.listening=true;}};
+    video.onended=()=>{
+      // A long live pause should continue on the actual Anam stream. Replaying
+      // an eight-second gesture forever makes a listener look mechanical.
+      this.listenerFinished=true;if(this.portrait)this.portrait.listening=false;
+      this.handoff=requestAnimationFrame(()=>{
+        this.handoff=requestAnimationFrame(()=>{video.hidden=true;});
+      });
+    };
     document.addEventListener('pointerdown',this.resumeListener,{passive:true});
     this.visibility=()=>{if(document.hidden)video.pause();else this.resumeListener();};
     document.addEventListener('visibilitychange',this.visibility);
@@ -232,8 +245,9 @@ export class OfficeFilm {
     if(this.finishSpeech){this.finishSpeech=false;clearTimeout(this.tail);this.tail=setTimeout(()=>{this.tail=null;this.resumeListener?.();},650);}
     else this.resumeListener?.();
   }
-  speaking() { this.finishSpeech=true; }
-  stop() {
+  speaking() { this.finishSpeech=true;this.listenerFinished=true; }
+  stop(keepPicture=false) {
+    this.shot=(this.shot||0)+1;
     this.listening=false;
     if(this.portrait)this.portrait.listening=false;
     if(this.listener){this.listener.hidden=true;this.listener.pause();}
@@ -241,16 +255,34 @@ export class OfficeFilm {
     for(const video of Object.values(this.clips)) {
       video.onplaying=video.onended=video.ontimeupdate=video.onseeked=video.onloadedmetadata=null; video.pause(); video.muted=true; video.hidden=true;
     }
-    this.layer.hidden=true;
+    this.activeClip=null;
+    if(!keepPicture){if(this.bridge)this.bridge.hidden=true;this.layer.hidden=true;}
+  }
+  holdLastFrame() {
+    const source=this.activeClip || (this.listener && !this.listener.hidden?this.listener:null) ||
+      (this.portrait?.canvas && !this.portrait.canvas.hidden?this.portrait.canvas:null);
+    if(!source || (typeof source.readyState==='number' && source.readyState<2))return;
+    if(!this.bridge){
+      const canvas=this.bridge=document.createElement('canvas');
+      canvas.className='rici-shot-bridge';canvas.width=960;canvas.height=540;
+      canvas.setAttribute('aria-hidden','true');canvas.hidden=true;this.layer.append(canvas);
+    }
+    try{this.bridge.getContext('2d').drawImage(source,0,0,960,540);this.bridge.hidden=false;}catch{}
   }
   async play(name, from, began, ended, progress) {
-    this.stop(); if(this.closed) throw Error('Call ended');
-    const video=this.clips[name];
+    if(this.closed)throw Error('Call ended');
+    // Keep the last displayed shot on screen until the next decoder presents a
+    // frame. iPad may deliver "playing" before it has painted the new video.
+    this.holdLastFrame();this.stop(true);
+    if(name==='cue')this.listenerFinished=true;
+    const video=this.activeClip=this.clips[name],shot=this.shot;
     this.layer.hidden=false; video.hidden=false;
     const separateVoice=name==='cue' && this.voice && this.ctx?.state==='running';
     video.muted=name!=='cue' || !!separateVoice; video.currentTime=from;
     video.onplaying=()=>{
       video.onplaying=null;
+      const presented=()=>{if(this.shot===shot && this.bridge)this.bridge.hidden=true;};
+      if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(presented);else presented();
       if(separateVoice){ const source=this.ctx.createBufferSource(); source.buffer=this.voice; source.connect(this.ctx.destination); this.voiceSource=source; source.start(); }
       began();
     };
@@ -263,10 +295,10 @@ export class OfficeFilm {
     }
   }
   destroy() {
-    this.closed=true;clearTimeout(this.tail);this.stop();this.portrait?.close();this.caption?.remove();
+    this.closed=true;clearTimeout(this.tail);cancelAnimationFrame(this.handoff);this.stop();this.portrait?.close();this.caption?.remove();this.bridge?.remove();
     if(this.listener){
       document.removeEventListener('pointerdown',this.resumeListener);document.removeEventListener('visibilitychange',this.visibility);
-      this.listener.onplaying=null;this.listener.removeAttribute('src');this.listener.load();this.listener.remove();
+      this.listener.onplaying=this.listener.onended=null;this.listener.removeAttribute('src');this.listener.load();this.listener.remove();
     }
     for(const video of Object.values(this.clips)){video.removeAttribute('src');video.load();video.remove();}
     for(const url of this.urls)URL.revokeObjectURL(url);
