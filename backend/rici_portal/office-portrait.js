@@ -62,24 +62,32 @@ export class OfficePortrait {
   constructor(layer,video) { this.layer=layer; this.video=video; this.closed=false; }
   async start(blob) {
     if(!this.video || this.closed)return;
-    const url=URL.createObjectURL(blob);
-    const room=new Image();
-    try{room.src=url; await room.decode();}finally{URL.revokeObjectURL(url);}
-    if(this.closed)return;
+    const room=this.room=document.createElement('video');
+    room.muted=true; room.defaultMuted=true; room.loop=true; room.playsInline=true;
+    room.setAttribute('playsinline',''); room.setAttribute('aria-hidden','true');
+    room.className='rici-room-source';
+    this.layer.before(room);
+    this.roomUrl=URL.createObjectURL(blob);
+    room.src=this.roomUrl;
+    this.resume=()=>{if(!this.closed && !document.hidden && room.paused)void room.play().catch(()=>{});};
+    this.onVisibility=()=>{if(document.hidden)room.pause();else this.resume();};
+    document.addEventListener('visibilitychange',this.onVisibility);
+    document.addEventListener('pointerdown',this.resume,{passive:true});
+    this.resume();
     const canvas=this.canvas=document.createElement('canvas');
     canvas.className='rici-office-portrait';canvas.width=960;canvas.height=540;canvas.hidden=true;
     canvas.setAttribute('aria-hidden','true');this.layer.before(canvas);
     const draw=canvas.getContext('2d'), frame=document.createElement('canvas');
     const source=frame.getContext('2d',{willReadFrequently:true});
-    if(!draw || !source)return;
-    let last=-1;
+    if(!draw || !source){this.close();return;}
+    let nextPaint=0;
     const paint=now=>{
       if(this.closed)return;
       this.frame=requestAnimationFrame(paint);
       const video=this.video;
-      if(document.hidden || !this.layer.hidden || now-last<55)return;
-      if(video.readyState<2 || !video.videoWidth || video.ended){canvas.hidden=true;return;}
-      last=now;
+      if(document.hidden || !this.layer.hidden || now<nextPaint)return;
+      nextPaint=Math.max(nextPaint+1000/24,now+2);
+      if(room.paused || room.readyState<2 || !room.videoWidth || video.readyState<2 || !video.videoWidth || video.ended){canvas.hidden=true;return;}
       const width=448, height=Math.round(width*video.videoHeight/video.videoWidth);
       if(height<150 || height>760){canvas.hidden=true;return;}
       if(frame.width!==width || frame.height!==height){frame.width=width;frame.height=height;}
@@ -90,16 +98,24 @@ export class OfficePortrait {
         if(!mask){canvas.hidden=true;return;}
         source.putImageData(image,0,0);
         draw.drawImage(room,0,0,960,540);
-        const h=552,w=h*width/height,x=250-w/2;
+        // Leave the writing hand and the open ledger visible beside Rici.
+        const h=544,w=h*width/height,x=189-w/2;
         draw.drawImage(frame,x,540-h,w,h);
         if(mask.watermark) {
           const sx=.881,sy=.885,sw=.115,sh=.094, mw=80,mh=mw*sh*video.videoHeight/(sw*video.videoWidth);
           draw.drawImage(video,sx*video.videoWidth,sy*video.videoHeight,sw*video.videoWidth,sh*video.videoHeight,952-mw,532-mh,mw,mh);
         }
         canvas.hidden=false;
-      } catch {canvas.hidden=true;cancelAnimationFrame(this.frame);}
+      } catch {this.close();}
     };
     this.frame=requestAnimationFrame(paint);
   }
-  close(){this.closed=true;cancelAnimationFrame(this.frame);this.canvas?.remove();}
+  close(){
+    this.closed=true; cancelAnimationFrame(this.frame); this.canvas?.remove();
+    if(!this.room)return;
+    document.removeEventListener('visibilitychange',this.onVisibility);
+    document.removeEventListener('pointerdown',this.resume);
+    this.room.pause(); this.room.removeAttribute('src'); this.room.load(); this.room.remove();
+    URL.revokeObjectURL(this.roomUrl); this.room=null;
+  }
 }

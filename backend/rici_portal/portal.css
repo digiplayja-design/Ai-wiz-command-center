@@ -12,3 +12,4 @@ html body{background:#081517;color:#e8f2ee}body main{align-items:center;grid-tem
 .rici-stage canvas.rici-office-portrait{position:absolute;inset:0;z-index:1;pointer-events:none;width:100%;height:100%;object-fit:contain}
 .rici-stage canvas.rici-office-portrait[hidden]{display:none!important}
 .rici-stage .rici-office-film{z-index:2}
+.rici-stage video.rici-room-source{position:absolute;inset:0 auto auto 0;width:1px;height:1px;opacity:0;pointer-events:none}

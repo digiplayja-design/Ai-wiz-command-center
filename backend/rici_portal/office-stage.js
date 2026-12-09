@@ -152,7 +152,7 @@ export class OfficeFilm {
   async load(service) {
     const names=['cue','visit','return','voice'];
     const portrait=this.portrait=new OfficePortrait(this.layer,document.getElementById('avatar'));
-    void service.media('anam-room').then(blob=>portrait.start(blob)).catch(()=>{});
+    void service.media('anam-working-room').then(blob=>portrait.start(blob)).catch(()=>{});
     const blobs=await Promise.all(names.map(name=>service.media(name==='voice'?name:'anam-'+name)));
     if (this.closed) return;
     for (const [i,name] of names.entries()) {

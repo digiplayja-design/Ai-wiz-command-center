@@ -3,7 +3,7 @@ import {createHmac, timingSafeEqual} from 'node:crypto';
 const prefix = '/api/live-convo/avatar-beta/office';
 const cookieName = 'korlix_rici_office_session';
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
-const mime = {'anam-cue':'video/mp4', 'anam-visit':'video/mp4', 'anam-return':'video/mp4', 'anam-room':'image/jpeg', voice:'audio/mpeg'};
+const mime = {'anam-cue':'video/mp4', 'anam-visit':'video/mp4', 'anam-return':'video/mp4', 'anam-room':'image/jpeg', 'anam-working-room':'video/mp4', voice:'audio/mpeg'};
 const lifetime = 210000;
 
 export function officeAccess(secret, now = Date.now) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {OfficeScene, businessQuestion} from '../rici_portal/office-stage.js';
 import {officeAccess, mountOfficeRoutes} from '../rici_portal/office_routes.mjs';
-import {cutStudioBackdrop} from '../rici_portal/office-portrait.js';
+import {cutStudioBackdrop, OfficePortrait} from '../rici_portal/office-portrait.js';
 
 const drain=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture() {
@@ -35,6 +35,30 @@ test('compositing preserves the received face and clothing and declines a differ
   assert.deepEqual(read(50,34),[223,212,198,255]);assert.deepEqual(read(50,64),[223,212,198,255]);
   const different=new Uint8ClampedArray(w*h*4).fill(88);
   assert.equal(cutStudioBackdrop(different,w,h),null);assert(different.every(v=>v===88));
+});
+test('the working room loops silently, resumes after a pause, and releases its movie on hang-up',async t=>{
+  const parents=new Map(),elements=[];
+  const doc=new EventTarget();doc.hidden=false;
+  doc.createElement=tag=>{
+    const el={tag,paused:true,setAttribute(){},getContext:()=>({}),remove(){this.removed=true;},
+      removeAttribute(key){delete this[key];},load(){},pause(){this.paused=true;},async play(){this.paused=false;}};
+    elements.push(el);return el;
+  };
+  for(const [key,value] of Object.entries({document:doc,requestAnimationFrame:()=>1,cancelAnimationFrame:()=>{}})){
+    parents.set(key,Object.getOwnPropertyDescriptor(globalThis,key));
+    Object.defineProperty(globalThis,key,{value,configurable:true});
+  }
+  t.after(()=>{for(const [key,descriptor] of parents){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}});
+  const portrait=new OfficePortrait({before(){}},{});
+  await portrait.start(new Blob(['room'],{type:'video/mp4'}));
+  const room=elements[0],url=room.src;
+  assert.equal(room.tag,'video');assert(room.muted && room.loop && room.playsInline && !room.paused);
+  doc.hidden=true;doc.dispatchEvent(new Event('visibilitychange'));assert(room.paused);
+  doc.hidden=false;doc.dispatchEvent(new Event('visibilitychange'));assert(!room.paused);
+  room.pause();doc.dispatchEvent(new Event('pointerdown'));assert(!room.paused);
+  portrait.close();assert(room.paused && room.removed && !room.src);
+  await assert.rejects(fetch(url));
+  doc.dispatchEvent(new Event('pointerdown'));assert(room.paused);
 });
 test('fast or unrelated replies never start a visit; a delayed business turn can',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
@@ -80,6 +104,8 @@ test('private media is checked for each request, even after a clip has been cach
   let active=true,reads=0;const db={from(table){const chain={select(){return this;},eq(){return this;},async maybeSingle(){return {data:active?{user_id:'tester'}:null};},async order(){reads++;return {data:[{part:0,payload:Buffer.from('film').toString('base64')}]};}};return chain;}};
   mountOfficeRoutes(app,{database:db,requireUser:async()=>({id:'tester'}),access:{read:()=>null}});
   const handler=handlers.get('/api/live-convo/avatar-beta/office/media/:clip');const req={params:{clip:'visit'},get:k=>k==='Authorization'?'test':null};
-  const res={type(){return this;},send:v=>v,sendStatus:s=>s};assert.equal((await handler(req,res)).toString(),'film');
-  active=false;assert.equal(await handler(req,res),404);assert.equal(reads,1);
+  const res={type(value){this.mime=value;return this;},send:v=>v,sendStatus:s=>s};
+  assert.equal((await handler(req,res)).toString(),'film');
+  req.params.clip='anam-working-room';assert.equal((await handler(req,res)).toString(),'film');assert.equal(res.mime,'video/mp4');
+  active=false;assert.equal(await handler(req,res),404);assert.equal(reads,2);
 });
