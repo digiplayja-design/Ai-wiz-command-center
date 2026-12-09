@@ -85,7 +85,7 @@ export class OfficePortrait {
       if(this.closed)return;
       this.frame=requestAnimationFrame(paint);
       const video=this.video;
-      if(document.hidden || !this.layer.hidden || now<nextPaint)return;
+      if(document.hidden || this.listening || !this.layer.hidden || now<nextPaint)return;
       nextPaint=Math.max(nextPaint+1000/24,now+2);
       if(room.paused || room.readyState<2 || !room.videoWidth || video.readyState<2 || !video.videoWidth || video.ended){canvas.hidden=true;return;}
       const width=448, height=Math.round(width*video.videoHeight/video.videoWidth);

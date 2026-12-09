@@ -1,8 +1,9 @@
+import {OfficeTurns} from './office-turns.js';
 import {OfficeFilm, OfficeScene, officeService} from './office-stage.js';
 
 // The published iPad and Android shells already expose the call's status and final caller transcript.
 // The authenticated video connection grants the office endpoint a short-lived, same-origin cookie.
-export function addOfficeToCall(stage) {
+export function addOfficeToCall(stage,channel) {
   const get=id=>document.getElementById(id);
   const controls=get('controls'), mute=get('mute'), status=get('status'), log=get('log');
   if (!controls || !mute || !status || !log) return;
@@ -10,7 +11,7 @@ export function addOfficeToCall(stage) {
   const group=document.createElement('div'); group.className='rici-office-tools'; group.hidden=true;
   const button=document.createElement('button'); button.type='button'; button.className='secondary'; button.textContent='Try office visit';
   const note=document.createElement('span'); note.setAttribute('role','status'); group.append(button,note); controls.after(group);
-  let scene=null, primedFilm=null, observer=null, timer=null, lastStatus='', lastUser='', talking=false, connected=false;
+  let scene=null, turns=null, primedFilm=null, observer=null, timer=null, lastStatus='', lastUser='', talking=false, connected=false;
   get('start')?.addEventListener('click',()=>{
     if(connected)return;
     primedFilm?.destroy(); primedFilm=new OfficeFilm(layer); primedFilm.unlock();
@@ -22,7 +23,8 @@ export function addOfficeToCall(stage) {
     button.disabled=scene.phase!=='idle' || seconds>0 || talking || lastStatus==='Hearing you' || lastStatus==='Thinking';
     const hint=scene.phase==='hold'&&scene.manual?'Ask Rici your business question now.':
       scene.phase==='cue'&&scene.manual?'Ask your question when Rici reaches Ricardo.':
-      scene.phase==='return'?'Rici is coming back to you.':scene.phase==='idle'&&seconds?'Next visit in '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'';
+      scene.phase==='cue'?'One sec, let me consult with my boss.':
+      scene.phase==='hold'?'Rici is consulting with Ricardo.':scene.phase==='return'?'Rici is coming back to you.':scene.phase==='idle'&&seconds?'Next visit in '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'';
     if(note.textContent!==hint)note.textContent=hint;
   }
   function readTurn() {
@@ -31,19 +33,20 @@ export function addOfficeToCall(stage) {
     const row=Array.from(log.children).reverse().find(row=>row.firstElementChild?.textContent==='You');
     const id=row?.dataset.id;
     const words=row?.lastElementChild?.textContent.trim();
-    if(id && id!==lastUser) { lastUser=id; scene.hearing(id); }
+    if(id && id!==lastUser) { lastUser=id; if(!scene.controlled)scene.hearing(id); }
     if(label!==lastStatus) {
       lastStatus=label;
-      if(label==='Hearing you'){talking=false;if(id)scene.hearing(id);}
-      else if(label==='Thinking'){talking=false;if(id)scene.thinking(id);}
+      if(label==='Hearing you'){talking=false;if(id && !scene.controlled)scene.hearing(id);}
+      else if(label==='Thinking'){talking=false;if(id && !scene.controlled)scene.thinking(id);}
       else if(label==='Rici is speaking'){talking=true;scene.answer();}
       else if(/listening|ready for your message/i.test(label)){talking=false;scene.endAnswer();}
       else if(/could not|failed|disconnected/i.test(label)){talking=false;scene.interrupted();}
     }
-    if(id && words && words!=='Listening…') scene.transcript(id,words);
+    if(!scene.controlled && id && words && words!=='Listening…') scene.transcript(id,words);
     reflect();
   }
-  function detach() {
+  function detach(restore=false) {
+    turns?.close(restore);turns=null;
     observer?.disconnect(); observer=null; clearInterval(timer); timer=null;
     const old=scene; scene=null; old?.close(); group.hidden=true;
     lastStatus=''; lastUser=''; talking=false;
@@ -58,9 +61,10 @@ export function addOfficeToCall(stage) {
     observer=new MutationObserver(readTurn);
     for(const node of [log,status])observer.observe(node,{childList:true,subtree:true,characterData:true});
     readTurn();
-    void current.prepare().then(enabled=>{
+    turns=new OfficeTurns(current);
+    void current.prepare(()=>turns?.attach(channel?.())).then(enabled=>{
       if(scene!==current)return;
-      if(!enabled){detach();return;}
+      if(!enabled){detach(true);return;}
       timer=setInterval(reflect,1000);readTurn();
     });
   }

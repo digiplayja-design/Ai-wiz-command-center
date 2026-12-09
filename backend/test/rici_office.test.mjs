@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {OfficeScene, businessQuestion} from '../rici_portal/office-stage.js';
+import {OfficeTurns} from '../rici_portal/office-turns.js';
 import {officeAccess, mountOfficeRoutes} from '../rici_portal/office_routes.mjs';
 import {cutStudioBackdrop, OfficePortrait} from '../rici_portal/office-portrait.js';
 
@@ -60,7 +61,7 @@ test('the working room loops silently, resumes after a pause, and releases its m
   await assert.rejects(fetch(url));
   doc.dispatchEvent(new Event('pointerdown'));assert(room.paused);
 });
-test('fast or unrelated replies never start a visit; a delayed business turn can',async t=>{
+test('unmanaged calls cancel unstarted fallback visits and ignore unrelated turns',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const {scene,clips}=fixture();await scene.prepare();
   scene.hearing('a');scene.thinking('a','Should we change our pricing?');t.mock.timers.tick(350);scene.answer();
@@ -79,9 +80,9 @@ test('the first real step starts the lock; a silent consultation returns and a f
   t.mock.timers.tick(1);await scene.begin(true);assert.equal(clips.at(-1),'cue');scene.close();
 });
 test('interrupting before the first step releases a late reservation',async()=>{
-  const {scene,view,service}=fixture();const commands=[];let allow;
+  const {scene,service}=fixture();const commands=[];let allow;
   service.step=(id,confirm,cancel)=>{ commands.push({id,confirm,cancel});return cancel?Promise.resolve({released:true}):new Promise(resolve=>allow=resolve); };
-  await scene.prepare();await scene.begin(true);view.current.ended();scene.hearing('interruption');allow({granted:true,remainingMs:180000});await drain();
+  await scene.prepare();const begun=scene.begin(true);scene.hearing('interruption');allow({granted:true,remainingMs:180000});await begun;await drain();
   assert.equal(scene.remaining(),0);assert.equal(scene.phase,'idle');assert.equal(commands[1].cancel,true);assert.equal(commands[0].id,commands[1].id);scene.close();
 });
 test('interruptions, failed media and ending the call cannot restart stale footage',async()=>{
@@ -108,4 +109,79 @@ test('private media is checked for each request, even after a clip has been cach
   assert.equal((await handler(req,res)).toString(),'film');
   req.params.clip='anam-working-room';assert.equal((await handler(req,res)).toString(),'film');assert.equal(res.mime,'video/mp4');
   active=false;assert.equal(await handler(req,res),404);assert.equal(reads,2);
+});
+
+function joined(f) {
+  const messages=[];
+  const channel=new EventTarget();channel.readyState='open';
+  channel.send=str=>messages.push(JSON.parse(str));
+  const event=e=>channel.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(e)}));
+  const control=new OfficeTurns(f.scene);control.attach(channel);
+  event({type:'session.updated',session:{audio:{input:{turn_detection:{create_response:false}}},tools:[]}});
+  const ask=(id,text)=>{
+    event({type:'input_audio_buffer.speech_started',item_id:id});
+    event({type:'input_audio_buffer.speech_stopped',item_id:id});
+    event({type:'input_audio_buffer.committed',item_id:id});
+    event({type:'conversation.item.input_audio_transcription.completed',item_id:id,transcript:text});
+  };
+  return {control,event,ask,replies:()=>messages.filter(x=>x.type==='response.create'),messages};
+}
+test('a spoken business decision automatically completes the visit before any answer and respects the rolling three minutes',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const f=fixture();await f.scene.prepare();const call=joined(f);
+  call.ask('first','Should I hire a second employee or double my marketing budget?');
+  await drain();assert.deepEqual(f.clips,['cue']);assert.equal(call.replies().length,0);
+  f.view.current.ended();await drain();f.view.current.progress(3);
+  assert.equal(f.scene.phase,'hold');assert.equal(call.replies().length,0);
+  f.view.current.ended();await drain();assert.equal(f.scene.phase,'return');assert.equal(call.replies().length,0);
+  f.view.current.ended();await drain();assert.equal(call.replies().length,1);assert.equal(f.scene.phase,'idle');
+  t.mock.timers.tick(170000);call.ask('quick','What about our pricing?');await drain();
+  assert.deepEqual(f.clips,['cue','visit','return']);assert.equal(call.replies().length,2);
+  t.mock.timers.tick(10000);call.ask('again','Which option would you recommend?');await drain();
+  assert.deepEqual(f.clips,['cue','visit','return','cue']);assert.equal(call.replies().length,2);
+  call.control.close();f.scene.close();
+});
+test('a model-requested consultation on an implicit decision finishes before the spoken reply',async()=>{
+  const f=fixture();await f.scene.prepare();const c=joined(f);
+  c.ask('choice','I have two offers in hand and both have strings attached.');await drain();
+  assert(c.replies()[0].response.tools.some(x=>x.name==='consult_ricardo'));
+  c.event({type:'response.done',response:{status:'completed',metadata:{korlix_office_turn:'choice'},output:[{type:'function_call',name:'consult_ricardo',call_id:'tool_1'}]}});
+  await drain();assert.equal(f.scene.phase,'cue');
+  for(const phase of ['walking','return','idle']){f.view.current.ended();await drain();assert.equal(f.scene.phase,phase);}
+  assert.equal(c.replies().length,2);assert.equal(c.replies()[1].response.tools,undefined);
+  assert(c.messages.some(m=>m.item?.type==='function_call_output'&&m.item.call_id==='tool_1'));
+  c.control.close();f.scene.close();
+});
+test('typed business questions, interruptions and pending media never leak a stale reply',async()=>{
+  const f=fixture();let loaded;f.view.load=()=>new Promise(resolve=>loaded=resolve);
+  const prep=f.scene.prepare();await drain();const c=joined(f);
+  assert(c.control.typed('slow','Compare the two pricing tiers.'));assert.equal(c.replies().length,0);
+  c.ask('new','Hello');await drain();assert.equal(c.replies().length,1);
+  loaded();await prep;await drain();assert.deepEqual(f.clips,[]);
+  c.ask('third','Should we change the free trial?');await drain();assert.equal(f.scene.phase,'cue');
+  c.ask('interrupt','Thanks');await drain();assert.equal(f.scene.phase,'idle');assert.equal(f.steps.filter(a=>a[2]).length,1);
+  assert.deepEqual(c.replies().map(x=>x.response.metadata.korlix_office_turn),['new','interrupt']);
+  c.control.close();f.scene.close();
+});
+test('a missing transcription gets one reply; an opt-out or denied reservation skips the scene',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const f=fixture();f.service.step=async()=>({granted:false,remainingMs:180000});await f.scene.prepare();const c=joined(f);
+  c.event({type:'input_audio_buffer.committed',item_id:'unknown'});t.mock.timers.tick(1500);await drain();
+  c.event({type:'conversation.item.input_audio_transcription.completed',item_id:'unknown',transcript:'Help with our sales.'});await drain();
+  c.ask('skip','Do not consult your boss about my payroll.');c.ask('taken','Should we raise our prices?');await drain();
+  assert.deepEqual(c.replies().map(m=>m.response.metadata.korlix_office_turn),['unknown','skip','taken']);
+  assert.deepEqual(f.clips,[]);assert.equal(f.scene.remaining(),180000);c.control.close();f.scene.close();
+});
+
+test('a deep turn that is still pending when the interval expires visits at the boundary',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const f=fixture();await f.scene.prepare();f.scene.nextVisit=Date.now()+2500;const c=joined(f);
+  c.ask('pending','What pricing strategy should we use?');
+  c.event({type:'response.created',response:{id:'only-this-reply',metadata:{korlix_office_turn:'pending'}}});
+  t.mock.timers.tick(2499);await drain();assert.deepEqual(f.clips,[]);
+  t.mock.timers.tick(1);await drain();assert.equal(f.scene.phase,'cue');
+  assert(c.messages.some(m=>m.type==='response.cancel'&&m.response_id==='only-this-reply'));
+  c.event({type:'response.done',response:{id:'only-this-reply',status:'cancelled',metadata:{korlix_office_turn:'pending'},output:[]}});
+  for(let i=0;i<3;i++){f.view.current.ended();await drain();}
+  assert.equal(c.replies().length,2);c.control.close();f.scene.close();
 });
