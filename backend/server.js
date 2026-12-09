@@ -119,6 +119,7 @@ import {assertAppleAccountBinding, refreshSignedAppleTransaction, appleTransacti
 import {readAppleSigningKey} from './web_billing/apple_signing_key.mjs';
 import {createKorlixSignupHandler, KORLIX_MINIMUM_AGE, KORLIX_SIGNUP_POLICY_VERSION} from "./korlix_signup_eligibility.mjs";
 import crypto from "crypto";
+import {officeAccess, mountOfficeRoutes} from './rici_portal/office_routes.mjs';
 import cors from "cors";
 import dotenv from "dotenv";
 import OpenAI from "openai";
@@ -9323,6 +9324,9 @@ app.get(
   }
 );
 
+const riciOfficeAccess = officeAccess(supabaseServiceRoleKey);
+mountOfficeRoutes(app, {database: supabaseAdmin, requireUser, access: riciOfficeAccess});
+
 async function riciVideoMeter(user, action, sessionId = null, tier = '') {
   const {data, error} = await supabaseAdmin.rpc("korlix_rici_video_meter", {
     p_user: user.id, p_action: action, p_tier: tier, p_call: sessionId,
@@ -9353,6 +9357,8 @@ app.post('/api/live-convo/video/usage', async (req,res) => {
       return res.status(400).json({error:'Invalid video session.'});
     }
     const result = await riciVideoMeter(user,action,sessionId);
+    if (action === 'connect' && !result.closed) riciOfficeAccess.connected(res,user.id);
+    if (action === 'end') riciOfficeAccess.ended(res);
     res.status(result.closed && action !== 'end' ? 409 : 200).json(result);
   } catch (error) {
     res.status(korlixLiveConvoErrorStatusV1(error)).json({error:getKorlixUserFacingError(error)});
@@ -9744,7 +9750,7 @@ app.post('/api/brain-voice/timing', korlixLiveConvoAgentRouteV1(
 ));
 
 // The signed iOS beta supplies its own UI. Serve a dedicated HTTPS origin document for WebRTC.
-for (const asset of ["portal.css", "portal.js"]) {
+for (const asset of ["portal.css", "portal.js", "office-stage.js", "office-native.js"]) {
   app.get("/api/live-convo/avatar-beta/" + asset, (_req, res) => {
     res.set("X-Content-Type-Options", "nosniff").sendFile(fileURLToPath(new URL("./rici_portal/" + asset, import.meta.url)));
   });

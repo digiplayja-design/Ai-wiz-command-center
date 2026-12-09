@@ -67,6 +67,7 @@ function paintRiciPortal(canvas, seconds, state, progress = 0) {
     const label=document.createElement('span');label.className='rici-wordmark';label.textContent='K O R L I X';stage.append(label);
     start.textContent='Start video call with Rici';stage.append(start);
     const controls=document.getElementById('controls'), mute=document.getElementById('mute');
+    void import('./office-native.js').then(({addOfficeToCall})=>addOfficeToCall(stage)).catch(()=>{});
     const reduced=matchMedia('(prefers-reduced-motion: reduce)');
     let frame=0, began=performance.now(), mode='', last=-100;
     const sync=()=>{
