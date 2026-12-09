@@ -18,6 +18,10 @@ const accountHelpRoutes = new Set([
   "/api/auth/signout", "/api/auth/password-reset", "/api/account/delete-request",
   "/api/report-output", "/api/report", "/api/reports/content",
 ]);
+const nativeRiciVideoRoutes = new Set([
+  "/api/live-convo/session",
+  "/api/live-convo/video/usage",
+]);
 const legacyHubDevice = /^korlix_\d{12,14}_\d{1,10}$/;
 
 // This recognizes the device format shipped in the hub. Companion auth aliases
@@ -52,6 +56,18 @@ export function requireCurrentHubBuild(req, res, next, env = process.env) {
     typeof build === "string" &&
     /^\d{1,9}$/.test(build) &&
     Number(build) >= minimum
+  )
+    return next();
+  // The iOS 12.0.9 (build 165) video bridge omits build headers. Retire this
+  // compatibility when a newer build is required; downstream access checks remain.
+  if (
+    platform === "ios" &&
+    minimum <= 165 &&
+    build === undefined &&
+    req.method === "POST" &&
+    nativeRiciVideoRoutes.has(path) &&
+    headers["x-korlix-rici-avatar"] === "1" &&
+    headers["x-korlix-video-meter"] === "monthly-v1"
   )
     return next();
   const store = platform === "ios" ? "the App Store" : "Google Play";
