@@ -111,10 +111,19 @@ test('private media is checked for each request, even after a clip has been cach
   active=false;assert.equal(await handler(req,res),404);assert.equal(reads,2);
 });
 
-function joined(f) {
+function joined(f, completeDraft=true) {
   const messages=[];
   const channel=new EventTarget();channel.readyState='open';
-  channel.send=str=>messages.push(JSON.parse(str));
+  channel.send=str=>{
+    const msg=JSON.parse(str);messages.push(msg);
+    if(msg.response?.metadata?.korlix_office_stage==='prepare')queueMicrotask(()=>{
+      event({type:'response.created',response:{id:'draft',metadata:msg.response.metadata}});
+      if(!completeDraft)return;
+      event({type:'response.done',response:{id:'draft',metadata:msg.response.metadata,status:'completed',output:[
+        {type:'function_call',name:'prepare_office_reply',call_id:'draft_result',arguments:'{"answer":"Try simplifying sign-up first."}'}
+      ]}});
+    });
+  };
   const event=e=>channel.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(e)}));
   const control=new OfficeTurns(f.scene);control.attach(channel);
   event({type:'session.updated',session:{audio:{input:{turn_detection:{create_response:false}}},tools:[]}});
@@ -124,13 +133,17 @@ function joined(f) {
     event({type:'input_audio_buffer.committed',item_id:id});
     event({type:'conversation.item.input_audio_transcription.completed',item_id:id,transcript:text});
   };
-  return {control,event,ask,replies:()=>messages.filter(x=>x.type==='response.create'),messages};
+  return {control,event,ask,replies:()=>messages.filter(x=>x.type==='response.create' && x.response?.metadata?.korlix_office_stage!=='prepare'),messages};
 }
 test('a spoken business decision automatically completes the visit before any answer and respects the rolling three minutes',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const f=fixture();await f.scene.prepare();const call=joined(f);
   call.ask('first','Should I hire a second employee or double my marketing budget?');
   await drain();assert.deepEqual(f.clips,['cue']);assert.equal(call.replies().length,0);
+  const draft=call.messages.find(x=>x.response?.metadata?.korlix_office_stage==='prepare');
+  assert.deepEqual(draft.response.output_modalities,['text']);assert.equal(draft.response.tool_choice,'required');
+  const result=call.messages.find(x=>x.item?.type==='function_call_output' && x.item.call_id==='draft_result');
+  assert.equal(JSON.parse(result.item.output).answer,'Try simplifying sign-up first.');
   f.view.current.ended();await drain();f.view.current.progress(3);
   assert.equal(f.scene.phase,'hold');assert.equal(call.replies().length,0);
   f.view.current.ended();await drain();assert.equal(f.scene.phase,'return');assert.equal(call.replies().length,0);
@@ -139,6 +152,18 @@ test('a spoken business decision automatically completes the visit before any an
   assert.deepEqual(f.clips,['cue','visit','return']);assert.equal(call.replies().length,2);
   t.mock.timers.tick(10000);call.ask('again','Which option would you recommend?');await drain();
   assert.deepEqual(f.clips,['cue','visit','return','cue']);assert.equal(call.replies().length,2);
+  call.control.close();f.scene.close();
+});
+test('a delayed private draft releases exactly one spoken answer after the return',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const f=fixture();await f.scene.prepare();const call=joined(f,false);
+  call.ask('long','Should we hire another employee or invest in marketing?');await drain();
+  for(let i=0;i<3;i++){f.view.current.ended();await drain();}
+  assert.equal(f.scene.phase,'idle');assert.equal(call.replies().length,0);
+  t.mock.timers.tick(16000);
+  assert(call.messages.some(x=>x.type==='response.cancel' && x.response_id==='draft'));
+  call.event({type:'response.done',response:{id:'draft',status:'cancelled',output:[],metadata:{korlix_office_turn:'long',korlix_office_stage:'prepare'}}});
+  assert.equal(call.replies().length,1);
   call.control.close();f.scene.close();
 });
 test('a model-requested consultation on an implicit decision finishes before the spoken reply',async()=>{

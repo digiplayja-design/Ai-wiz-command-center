@@ -65,7 +65,7 @@ export class OfficeScene {
   cancelTimer() { clearTimeout(this.timer); this.timer=null; }
   idle() {
     if (this.reservation && !this.stepped) void this.service.step(this.reservation,false,true).catch(()=>{});
-    this.reservation=null; this.atDesk=false;
+    this.reservation=null; this.atDesk=false;this.onVisitStarted=null;
     const release=this.afterReturn; this.afterReturn=null; clearTimeout(this.visitTimeout);
     ++this.generation; this.cancelTimer(); this.manual=false; this.stepped=false;
     this.view.stop(); this.setPhase('idle'); this.showDesk(); release?.();
@@ -99,7 +99,7 @@ export class OfficeScene {
     const delay=Math.max(0,this.remaining(),thinkBeat-(Date.now()-turn.endedAt));
     this.timer=setTimeout(()=>{if(this.turn===turn && !turn.answered) void this.begin(false);},delay);
   }
-  async consult(id) {
+  async consult(id,onStarted) {
     if (!this.available && !(await this.preparation)) return;
     if (!this.available || this.turn?.id!==id) return;
     if (this.phase!=='idle' && !this.manual) return;
@@ -108,8 +108,8 @@ export class OfficeScene {
       this.afterReturn=resolve;
       // If a decoder stalls or the network disconnects, release this turn exactly once.
       this.visitTimeout=setTimeout(()=>this.idle(),22000);
-      if(this.phase==='idle') void this.begin(false);
-      else if(this.atDesk) this.returnToCaller();
+      if(this.phase==='idle'){this.onVisitStarted=onStarted;void this.begin(false);}
+      else {onStarted?.();if(this.atDesk)this.returnToCaller();}
     });
   }
   async begin(manual) {
@@ -127,6 +127,7 @@ export class OfficeScene {
       }
       if(!result.granted){this.syncClock(result);this.idle();return false;}
       this.reservation=visit;this.setPhase('cue');
+      const started=this.onVisitStarted;this.onVisitStarted=null;started?.();
       await this.view.play('cue',0,()=>{},()=>void this.leave(token,visit));
       return token===this.generation;
     } catch { if(token===this.generation)this.idle();return false; }
