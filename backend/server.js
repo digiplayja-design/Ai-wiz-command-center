@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { assertRiciPilotAccess, createRiciAvatarToken } from "./rici_avatar_beta.mjs";
+import { assertRiciPilotAccess, createRiciAvatarToken, exposeRiciVideoHeaders } from "./rici_avatar_beta.mjs";
 import {brainRuntimeContext} from './brain_voice/context.mjs';
 import {analyzeAgentSpreadsheet, isAgentSpreadsheetFile} from './agent_spreadsheet_memory.mjs';
 import {createBrainBilling} from './brain_voice/billing/routes.mjs';
@@ -9557,6 +9557,7 @@ app.use("/api/live-convo/session", async (req, res, next) => {
     return next();
   }
 
+  exposeRiciVideoHeaders(req, res);
   try {
     const user = await requireUser(req);
     const entitlement = korlixLiveConvoBuild131EntitlementForUser(user);
@@ -9943,11 +9944,6 @@ app.post(
       if (avatarToken) {
         res.set("Cache-Control", "private, no-store");
         res.set("X-Korlix-Rici-Avatar-Token", avatarToken);
-        if (req.get("Origin") === "https://korlix-rici-live-studio.digiplayja.chatgpt.site"
-            && req.get("x-korlix-video-meter") === "monthly-v1") {
-          res.vary("Origin");
-          res.append("Access-Control-Expose-Headers", "X-Korlix-Rici-Avatar-Token, X-Korlix-Video-Meter");
-        }
       }
       res.status(200);
       res.set("Content-Type", "application/sdp");
