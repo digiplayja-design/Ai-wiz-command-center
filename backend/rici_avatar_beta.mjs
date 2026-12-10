@@ -1,3 +1,16 @@
+const riciVideoWebOrigins = new Set([
+  'https://korlix-rici-live-studio.digiplayja.chatgpt.site',
+  'https://rici-investing-room.digiplayja.chatgpt.site',
+]);
+
+export function exposeRiciVideoHeaders(req, res) {
+  if (req.get('x-korlix-rici-avatar') !== '1' || req.get('x-korlix-video-meter') !== 'monthly-v1') return;
+  res.vary('Origin');
+  if (riciVideoWebOrigins.has(req.get('Origin'))) {
+    res.append('Access-Control-Expose-Headers', 'X-Korlix-Rici-Avatar-Token, X-Korlix-Video-Meter');
+  }
+}
+
 /** Mint a short-lived avatar token only for a signed-in, allowlisted beta tester. */
 export async function assertRiciPilotAccess(user, env = process.env, database) {
   const testers = new Set((env.RICI_AVATAR_BETA_EMAILS || '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean));
