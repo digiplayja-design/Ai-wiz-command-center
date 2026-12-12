@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
-import '../lib/live_convo/gpt_live_screen.dart';
+import 'package:ai_wiz_command_center/live_convo/gpt_live_screen.dart';
 
 void main() {
   const headers = {
@@ -13,27 +13,32 @@ void main() {
   };
   http.Response answer([Map<String, String> patch = const {}]) =>
       http.Response('v=0\r\n', 200, headers: {...headers, ...patch});
-  test('only a verified Live answer with a session and allowance can open the microphone', () {
-    for (final field in headers.keys.where(
-      (key) => !key.endsWith('responses'),
-    )) {
-      expect(GptLiveMeter.fromResponse(answer({field: ''})), isNull);
-    }
-    expect(
-      GptLiveMeter.fromResponse(
-        answer({'x-korlix-live-convo-max-seconds': '0'}),
-      ),
-      isNull,
-    );
-    expect(
-      GptLiveMeter.fromResponse(http.Response('v=0', 403, headers: headers)),
-      isNull,
-    );
-    expect(
-      GptLiveMeter.fromResponse(http.Response('wrong', 200, headers: headers)),
-      isNull,
-    );
-  });
+  test(
+    'only a verified Live answer with a session and allowance can open the microphone',
+    () {
+      for (final field in headers.keys.where(
+        (key) => !key.endsWith('responses'),
+      )) {
+        expect(GptLiveMeter.fromResponse(answer({field: ''})), isNull);
+      }
+      expect(
+        GptLiveMeter.fromResponse(
+          answer({'x-korlix-live-convo-max-seconds': '0'}),
+        ),
+        isNull,
+      );
+      expect(
+        GptLiveMeter.fromResponse(http.Response('v=0', 403, headers: headers)),
+        isNull,
+      );
+      expect(
+        GptLiveMeter.fromResponse(
+          http.Response('wrong', 200, headers: headers),
+        ),
+        isNull,
+      );
+    },
+  );
   test(
     'time cap, interruption, cumulative usage and duplicate delegation results',
     () {

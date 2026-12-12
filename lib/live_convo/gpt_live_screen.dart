@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
@@ -26,8 +27,9 @@ class GptLiveMeter {
         cap == null ||
         cap <= 0 ||
         h['x-korlix-voice-engine'] != engine ||
-        !r.body.startsWith('v=0'))
+        !r.body.startsWith('v=0')) {
       return null;
+    }
     return GptLiveMeter._(
       id,
       cap,
@@ -44,14 +46,16 @@ class GptLiveMeter {
     final nested = event['event'];
     if (event['type'] != 'response.event' ||
         nested is! Map ||
-        nested['type'] != 'response.completed')
+        nested['type'] != 'response.completed') {
       return;
+    }
     final r = nested['response'];
     if (r is! Map ||
         r['usage'] is! Map ||
         r['id'] is! String ||
-        !_completed.add(r['id']))
+        !_completed.add(r['id'])) {
       return;
+    }
     input += int.tryParse('${r['usage']['input_tokens']}') ?? 0;
     output += int.tryParse('${r['usage']['output_tokens']}') ?? 0;
   }
@@ -69,7 +73,7 @@ class GptLiveMeter {
     'outputTokens': output,
     'totalTokens': input + output,
     'ended': reason != null,
-    if (reason != null) 'endReason': reason,
+    'endReason': ?reason,
   };
 }
 
@@ -97,10 +101,11 @@ class _GptLiveScreenState extends State<GptLiveScreen>
   void _account() {
     if (!widget.sameAccount()) {
       unawaited(call?.end('account_changed'));
-      if (mounted)
+      if (mounted) {
         setState(
           () => status = 'Account changed. Reopen GPT-Live to continue.',
         );
+      }
     }
   }
 
@@ -115,8 +120,9 @@ class _GptLiveScreenState extends State<GptLiveScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
-        state == AppLifecycleState.hidden)
+        state == AppLifecycleState.hidden) {
       unawaited(call?.end('background'));
+    }
   }
 
   @override
@@ -359,19 +365,22 @@ class _LiveCall {
       final ice = Completer<void>();
       pc.onIceGatheringState = (state) {
         if (state == rtc.RTCIceGatheringState.RTCIceGatheringStateComplete &&
-            !ice.isCompleted)
+            !ice.isCompleted) {
           ice.complete();
+        }
       };
       pc.onConnectionState = (state) {
         if (current &&
             (state == rtc.RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
                 state ==
-                    rtc.RTCPeerConnectionState.RTCPeerConnectionStateClosed))
+                    rtc.RTCPeerConnectionState.RTCPeerConnectionStateClosed)) {
           unawaited(end('connection'));
+        }
       };
       pc.onTrack = (event) {
-        if (current && event.streams.isNotEmpty)
+        if (current && event.streams.isNotEmpty) {
           out.srcObject = event.streams.first;
+        }
       };
       for (final track in audio.getAudioTracks()) {
         await pc.addTrack(track, audio);
@@ -390,8 +399,9 @@ class _LiveCall {
         if (!message.isBinary) _event(message.text);
       };
       dc.onDataChannelState = (state) {
-        if (current && state == rtc.RTCDataChannelState.RTCDataChannelClosed)
+        if (current && state == rtc.RTCDataChannelState.RTCDataChannelClosed) {
           unawaited(end('connection'));
+        }
       };
       await pc.setLocalDescription(await pc.createOffer());
       await ice.future.timeout(const Duration(seconds: 6), onTimeout: () {});
@@ -407,10 +417,11 @@ class _LiveCall {
         if (binding != null) await _post(binding, 'cancelled');
         return;
       }
-      if (binding == null)
+      if (binding == null) {
         return await end(
           [402, 429].contains(answer.statusCode) ? 'limit' : 'unavailable',
         );
+      }
       meter = binding;
       watch.start();
       startup?.cancel();
@@ -421,19 +432,22 @@ class _LiveCall {
           unawaited(end('limit'));
           return;
         }
-        if (timer.tick % 12 == 0 && pending == null)
+        if (timer.tick % 12 == 0 && pending == null) {
           unawaited(_heartbeat(binding));
+        }
         if (ready) update('Connected', false);
       });
       if (!kIsWeb) {
-        if (defaultTargetPlatform == TargetPlatform.iOS)
+        if (defaultTargetPlatform == TargetPlatform.iOS) {
           await _try(rtc.Helper.ensureAudioSession);
+        }
         await _try(rtc.Helper.setSpeakerphoneOnButPreferBluetooth);
       }
-      if (current)
+      if (current) {
         await pc.setRemoteDescription(
           rtc.RTCSessionDescription(answer.body, 'answer'),
         );
+      }
     } catch (_) {
       await end(stream == null ? 'mic' : 'connection');
     }
@@ -476,8 +490,9 @@ class _LiveCall {
           data is Map &&
           data['limitReached'] == true &&
           data['usage'] is Map &&
-          data['usage']['sessionId'] == binding.id)
+          data['usage']['sessionId'] == binding.id) {
         return true;
+      }
       if (r.statusCode != 200) return false;
       return data is Map &&
           data['ok'] == true &&

@@ -45,7 +45,7 @@ workflows:
           python3 scripts/prepare_ios_release.py \
             --bundle-id com.korlixdeveloper.korlixai --app-id 6783100102 \
             --require-existing-build --environment-file "$CM_ENV"
-          cp docs/releases/holiday-20261202/korlix-ai-notes.txt release_notes_en-US.txt
+          printf '%s\n' 'Choose Astra, Sol, Terra or Luna for chat and file analysis. Try GPT-Live with Rici to speak while she talks. Live Conversation keeps your saved memories and actions available.' > release_notes_en-US.txt
       - &korlix_hub_ios_checks
         name: Validate current iOS app and shared calling code
         script: |
@@ -73,6 +73,7 @@ workflows:
           set -euo pipefail
           flutter test --no-pub --reporter expanded \
             test/korlix_christmas_theme_test.dart test/korlix_astra_quality_test.dart \
+            test/gpt_live_screen_test.dart test/korlix_chat_profiles_test.dart test/chat_workspace_test.dart \
             test/korlix_theme_test.dart test/korlix_screen_skins_test.dart \
             test/korlix_appearance_studio_test.dart test/live_convo/korlix_live_convo_agent_test.dart
       - &korlix_hub_ios_crm
@@ -146,14 +147,11 @@ workflows:
       - *korlix_hub_ios_metadata_guard
       - *korlix_hub_ios_tools
       - *korlix_hub_ios_version
-      - name: Select the internal TestFlight train
+      - name: Check the model release version
         script: |
           set -euo pipefail
-          # Apple closed 12.0.6 and rejected build 147.
-          printf 'KORLIX_IOS_VERSION=12.0.7\n' >> "$CM_ENV"
-          if (( KORLIX_IOS_BUILD_NUMBER < 148 )); then
-            printf 'KORLIX_IOS_BUILD_NUMBER=148\n' >> "$CM_ENV"
-          fi
+          test "$KORLIX_IOS_VERSION" = '12.0.10'
+          test "$KORLIX_IOS_BUILD_NUMBER" -ge 166
       - *korlix_hub_ios_checks
       - *korlix_hub_ios_appearance
       - *korlix_hub_ios_crm
