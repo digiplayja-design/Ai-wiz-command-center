@@ -1,7 +1,7 @@
 'use strict';
 
 // Shared text and image-analysis policy. Realtime audio is a separate engine.
-const {TEXT_MODEL: CHAT_MODEL, TEXT_EFFORT: CHAT_EFFORT} = require('./korlix_astra.cjs');
+const {CHAT_MODELS, chatModelFor, TEXT_MODEL: CHAT_MODEL, TEXT_EFFORT: CHAT_EFFORT} = require('./korlix_astra.cjs');
 const IMAGE_MODEL = 'gpt-image-2.6-sunburst';
 const IMAGE_SIZES = new Set(['auto', '1024x1024', '1536x1024', '1024x1536']);
 const IMAGE_STYLES = Object.freeze({
@@ -108,4 +108,19 @@ async function probeModelAccess({apiKey, imageModel = IMAGE_MODEL, fetchImpl = f
   return Object.fromEntries(entries);
 }
 
-module.exports = {CHAT_MODEL, CHAT_EFFORT, IMAGE_MODEL, chatHistory, needsOfficialSourceSearch, chatAccuracyInstructions, imageSettings, imagePrompt, probeModelAccess};
+// Discover only the configured IDs. Never log or expose the full project list.
+async function probeCatalogAccess({apiKey, models, fetchImpl = fetch}) {
+  const state = status => Object.fromEntries(models.map(model => [model,status]));
+  if (!apiKey) return state('not_configured');
+  try {
+    const res = await fetchImpl('https://api.openai.com/v1/models', {
+      headers: {Authorization: 'Bearer ' + apiKey}, signal: AbortSignal.timeout(10000), redirect: 'error',
+    });
+    if (!res.ok) {await res.body?.cancel();return state('unknown');}
+    const {data} = await res.json();
+    if (!Array.isArray(data)) return state('unknown');
+    const available = new Set(data.filter(x => x?.object === 'model').map(x => x.id));
+    return Object.fromEntries(models.map(id => [id,available.has(id) ? 'visible' : 'unverified']));
+  } catch {return state('unknown');}
+}
+module.exports = {probeCatalogAccess, CHAT_MODELS, chatModelFor, CHAT_MODEL, CHAT_EFFORT, IMAGE_MODEL, chatHistory, needsOfficialSourceSearch, chatAccuracyInstructions, imageSettings, imagePrompt, probeModelAccess};

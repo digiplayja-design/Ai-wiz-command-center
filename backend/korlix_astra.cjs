@@ -1,18 +1,34 @@
 'use strict';
 
-const TEXT_MODEL = 'gpt-6.2-astra';
+// Only these public choices may reach the text API. Profiles are not provider IDs.
+const CHAT_MODELS = Object.freeze({
+  astra: 'gpt-6.3-astra',
+  sol: 'gpt-6.2-sol',
+  terra: 'gpt-6.1-terra',
+  luna: 'gpt-6-luna',
+});
+const TEXT_MODEL = CHAT_MODELS.astra;
+const textModels = new Set(Object.values(CHAT_MODELS));
+
+function chatModelFor(profile) {
+  if (profile === undefined) return TEXT_MODEL;
+  if (typeof profile !== 'string' || !Object.hasOwn(CHAT_MODELS, profile)) {
+    throw Object.assign(new Error('Choose a supported Korlix chat model.'), {statusCode: 400});
+  }
+  return CHAT_MODELS[profile];
+}
 const TEXT_EFFORT = 'max';
 const TEXT_OUTPUT_TOKENS = 32768;
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
-// Normalize only Astra text requests; specialized media transports never use this.
+// Normalize only supported text requests; specialized media transports never use this.
 // https://developers.openai.com/api/docs/guides/latest-model
 function astraRequest(request, endpoint = 'responses') {
   const body = {...request};
-  if (body.model !== TEXT_MODEL) return body;
+  if (!textModels.has(body.model)) return body;
   for (const key of ['temperature', 'top_p', 'top_logprobs', 'logprobs']) delete body[key];
   const configured = body.reasoning?.effort ?? body.reasoning_effort ?? TEXT_EFFORT;
-  if (!EFFORTS.has(configured) && !['none', 'minimal'].includes(configured)) throw new Error('Unsupported Astra reasoning effort');
+  if (!EFFORTS.has(configured) && !['none', 'minimal'].includes(configured)) throw new Error('Unsupported reasoning effort');
   // All compatible reasoning uses the owner's Astra max policy, including old
   // callers that still supply a lower effort. Audio/image transports stay separate.
   const effort = TEXT_EFFORT;
@@ -43,11 +59,16 @@ function astraRequest(request, endpoint = 'responses') {
 async function createTextResponse(client, request, options) {
   // This entry point is text/vision reasoning only. Legacy model overrides must
   // not silently downgrade a feature; specialized media never calls this helper.
-  const result = await client.responses.create(astraRequest({...request, model: TEXT_MODEL}), options);
+  const model = textModels.has(request.model) ? request.model : TEXT_MODEL;
+  const result = await client.responses.create(astraRequest({...request, model}), options);
+  if (result?.model && result.model !== model && !(result.model.startsWith(model + '-') &&
+      /^\d{4}-\d{2}-\d{2}$/.test(result.model.slice(model.length + 1)))) {
+    throw new Error('The selected model was not verified. Please try again.');
+  }
   if (['incomplete', 'failed'].includes(result?.status)) {
-    throw new Error('Astra could not complete this response. Please try again.');
+    throw new Error('The selected model could not complete this response. Please try again.');
   }
   return result;
 }
 
-module.exports = {TEXT_MODEL, TEXT_EFFORT, TEXT_OUTPUT_TOKENS, astraRequest, createTextResponse};
+module.exports = {CHAT_MODELS, chatModelFor, TEXT_MODEL, TEXT_EFFORT, TEXT_OUTPUT_TOKENS, astraRequest, createTextResponse};

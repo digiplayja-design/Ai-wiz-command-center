@@ -63,7 +63,7 @@ function fixture(options = {}) {
 
 test('active chat route uses Astra max even with older global model variables', async () => {
   const f=fixture(),r=await f.run({command:'Help plan a launch',model:'fake',reasoningEffort:'low'});
-  assert.equal(r.statusCode,200);assert.equal(f.calls[0].model,'gpt-6.2-astra');
+  assert.equal(r.statusCode,200);assert.equal(f.calls[0].model,'gpt-6.3-astra');
   assert.equal(f.calls[0].reasoning.effort,'max');assert.equal(f.calls[0].store,false);
   assert.equal(f.calls[0].max_output_tokens,32768);assert.equal(r.body.reasoningEffort,'max');
   assert.equal(f.usage.length,1);assert.equal(f.saved[0].command,'Help plan a launch');
@@ -210,4 +210,36 @@ test('Imagine Studio creative styles reach the real image route and preserve exa
   const f=fixture(),r=await f.run({prompt:'A poster. Exact lettering: SOMETHING GOOD\nIS BREWING',imageSize:'1024x1536',imageStyle:style},'/api/image/create');
   assert.equal(r.statusCode,200);assert.match(f.calls[0].prompt,new RegExp(direction));assert.match(f.calls[0].prompt,/SOMETHING GOOD\nIS BREWING/);assert.equal(f.calls[0].n,1);assert.equal(f.usage.length,1);
  }
+});
+
+test('main chat preserves each chosen profile across search, fallback, and metering', async () => {
+  for (const [chatProfile, model] of Object.entries({
+    astra:'gpt-6.3-astra', sol:'gpt-6.2-sol', terra:'gpt-6.1-terra', luna:'gpt-6-luna'
+  })) {
+    for (const searchFailure of [true, false]) {
+      const f = fixture({searchFailure});
+      const result = await f.run({command:'What is new today?', history:[], mainChatMemory:true, disableAccountMemory:true, chatProfile});
+      assert.equal(result.statusCode,200,JSON.stringify(result.body));
+      assert.equal(result.body.model, model);
+      assert.equal(result.body.fallbackUsed, searchFailure);
+      assert.equal(f.calls.length, searchFailure ? 2 : 1);
+      for (const body of f.calls) {
+        assert.equal(body.model, model);
+        assert.equal(body.reasoning.effort,'max');
+        assert.equal(body.store,false);
+        assert(!('chatProfile' in body));
+      }
+      assert.equal(f.usage.length,1);
+      assert.equal(f.saved.length,1);
+    }
+  }
+});
+
+test('rejects unexpected chat profiles before memory, inference or charges', async () => {
+  for (const chatProfile of [null, {}, ['sol'], '__proto__','constructor','gpt-6.1-sol','gpt-image-2.6-sunburst']) {
+    const f=fixture();
+    const result = await f.run({command:'Help me', mainChatMemory:true, chatProfile});
+    assert.equal(result.statusCode,400);
+    assert.equal(f.calls.length+f.saved.length+f.usage.length,0);
+  }
 });

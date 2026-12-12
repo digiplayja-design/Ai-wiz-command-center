@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createBrainVoice} from '../brain_voice/core.mjs';
 import {readAnswerStream, streamBrainTurn} from '../brain_voice/stream.mjs';
 
-const model = 'gpt-6.1-sol';
+const model = 'gpt-6.3-astra';
 const complete = {model, status: 'completed', usage: {total_tokens: 50},
   output: [{type: 'message', content: [{type: 'output_text', text: 'Hello, José.'}]}]};
 function provider() {

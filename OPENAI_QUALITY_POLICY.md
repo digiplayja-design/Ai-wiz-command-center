@@ -1,47 +1,16 @@
-# KORLIX AI OpenAI Production Quality Policy
+# Korlix AI model policy
 
-Build 94 introduces app-wide AI quality routing.
+The backend controls provider selection. An omitted chat profile selects GPT-6.3 Astra. Main chat and file analysis may request one of four exact choices.
 
-## Default model policy
+| Profile | Provider ID | Reasoning |
+| --- | --- | --- |
+| astra | gpt-6.3-astra | max |
+| sol | gpt-6.2-sol | max |
+| terra | gpt-6.1-terra | max |
+| luna | gpt-6-luna | max |
 
-- Text / reasoning / writing / app planning / documents / credit report / utility output:
-  - `gpt-5.5-pro`
-  - reasoning effort: `xhigh`
-- Streaming fallback:
-  - `gpt-5.5`
-- Image generation / image editing:
-  - `gpt-image-2`
-- Embeddings:
-  - `text-embedding-3-large`
-- Moderation:
-  - `omni-moderation`
+Specialized text features keep the flagship default. The profile is separate from the older advisory Flutter quality headers. Keep the configured image workflow on GPT Image 2.6 Sunburst. Realtime 2.1 supplies regular conversation and supported tools. GPT-Live 1.1 is an explicit, metered, conversation-only mode. Brain+Voice acknowledges its reasoning model at session start and verifies each answer.
 
-## Security rule
+Keep API keys in server configuration. Never include them in clients, builds, committed files, logs or health responses. Catalog visibility describes the project metadata check. A successful request is needed to verify live inference.
 
-OpenAI API keys must remain server-side only.
-
-Never add `OPENAI_API_KEY` to:
-
-- Flutter `.dart` files
-- iOS plist/project files
-- Android gradle/xml files
-- web frontend files
-- committed source code
-
-## Frontend behavior
-
-Flutter now sends quality headers with backend requests:
-
-- `X-Korlix-AI-Quality`
-- `X-Korlix-OpenAI-Preferred-Model`
-- `X-Korlix-OpenAI-Text-Model`
-- `X-Korlix-OpenAI-Streaming-Model`
-- `X-Korlix-OpenAI-Image-Model`
-- `X-Korlix-OpenAI-Reasoning-Effort`
-
-Prompts sent from the command center also receive a production-quality directive.
-
-## Backend behavior
-
-Backend files are swept for hard-coded OpenAI model literals and routed toward premium defaults through environment variables. Keep the `.env.openai-quality.example` file as the deployment reference.
-
+See [migration decisions](TEMP-openai-migration-ledger.md) for protocols, validation and rollout.

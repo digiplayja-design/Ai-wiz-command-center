@@ -127,7 +127,7 @@ export function createBrainVoice({loadRuntime, saveMemory, reportUsage, fetchImp
         // account instructions, or call the provider until allowance is verified.
         const direct = rememberCommand(text) || (s.awaiting && s.awaiting.until > now());
         const quick = direct || s.profile.live ? null : brainQuickReply(text);
-        timing.route = direct ? 'memory' : s.profile.live ? 'memory_tool_rejected' : quick?.kind || (s.profile.model === 'gpt-6-astra' ? 'astra' : 'sol');
+        timing.route = direct ? 'memory' : s.profile.live ? 'memory_tool_rejected' : quick?.kind || s.profile.family;
         const [, runtime] = await Promise.all([meter(s), direct || quick || s.profile.live ? null : loadRuntime(userId)]);
         timing.preparationMs = now() - started;
         if (s.closed) throw fail('This conversation has reached its allowance.', 'brain_allowance', 429);
@@ -143,7 +143,7 @@ export function createBrainVoice({loadRuntime, saveMemory, reportUsage, fetchImp
         }
         s.awaiting = null;
         // Live audio answers directly in Realtime. This endpoint is only the
-        // deterministic, authenticated memory tool; it never invokes Sol for chat.
+        // deterministic, authenticated memory tool; it never invokes a text model for chat.
         if (s.profile.live && !command) {
           return {ok: true, saved: false, handled: false,
             answer: 'No memory was saved. Say Rici, remember this, followed by what to save.'};

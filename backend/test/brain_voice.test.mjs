@@ -12,7 +12,7 @@ function setup(overrides = {}) {
     loadRuntime: async () => ({context: `Current account memories: ${saves.map(s => s.body.content).join(';')}`}),
     saveMemory: async value => {saves.push(value); return {id: 'memory-1', ...value.body};},
     reportUsage: async value => {meters.push(value); return {allowed: true};},
-    fetchImpl: async (url, options) => {requests.push({url, ...JSON.parse(options.body)}); return Response.json({model: 'gpt-6.1-sol', status: 'completed',
+    fetchImpl: async (url, options) => {requests.push({url, ...JSON.parse(options.body)}); return Response.json({model: 'gpt-6.3-astra', status: 'completed',
       usage: {total_tokens: 200, input_tokens: 150, output_tokens: 50},
       output: [{type: 'message', content: [{type: 'output_text', text: 'Here is the answer.'}]}]});}, ...overrides});
   voice.register({userId, sessionId, limits: {maxSessionSeconds: 600, maxResponses: 8}});
@@ -20,9 +20,9 @@ function setup(overrides = {}) {
   return {voice, turn, requests, saves, meters, advance: ms => clock += ms};
 }
 
-test('Sol 6.1 Max is pinned, no sampling or provider fallback; microphone answers disabled', async () => {
+test('Astra 6.3 Max is pinned, no sampling or provider fallback; microphone answers disabled', async () => {
   const c = setup(); await c.turn('Explain the tradeoffs.');
-  assert.equal(c.requests.length, 1); assert.equal(c.requests[0].model, 'gpt-6.1-sol');
+  assert.equal(c.requests.length, 1); assert.equal(c.requests[0].model, 'gpt-6.3-astra');
   assert.deepEqual(c.requests[0].reasoning, {effort: 'max'}); assert.equal(c.requests[0].store, false);
   assert.equal(c.requests[0].temperature, undefined); assert.equal(c.saves.length, 0);
   const config = brainSpeechConfig({audio: {input: {transcription: {model:'asr'}, turn_detection: {type:'semantic_vad'}}, output: {voice:'marin'}}});
@@ -196,7 +196,7 @@ test('identity questions retain Rici when the name is the question object', () =
   }
 });
 
-test('Sol and legacy Astra sessions stay independently pinned', async () => {
+test('New and installed sessions stay independently pinned', async () => {
   const calls = [];
   const voice = createBrainVoice({apiKey: () => 'fixture', loadRuntime: async () => ({context: '{}'}),
     saveMemory: async () => ({id: 'm'}), reportUsage: async () => ({allowed: true}),
@@ -204,7 +204,9 @@ test('Sol and legacy Astra sessions stay independently pinned', async () => {
       const body = JSON.parse(options.body); calls.push(body);
       return Response.json({model: body.model, status: 'completed', output: [{type: 'message', content: [{type: 'output_text', text: 'Verified answer.'}]}]});
     }});
-  for (const [protocol, model] of [['sol-6.1-max-v1', 'gpt-6.1-sol'], ['astra-max-v1', 'gpt-6-astra']]) {
+  for (const [protocol, model] of [['sol-6.1-max-v1', 'gpt-6.1-sol'], ['astra-max-v1', 'gpt-6-astra'],
+    ['astra-6.3-max-v1','gpt-6.3-astra'], ['sol-6.2-max-v1','gpt-6.2-sol'],
+    ['terra-6.1-max-v1','gpt-6.1-terra'], ['luna-6-max-v1','gpt-6-luna']]) {
     voice.register({userId, sessionId: protocol, protocol, limits: {maxSessionSeconds: 600, maxResponses: 5}});
     const result = await voice.turn({userId, sessionId: protocol, turnId: 'one', transcript: 'Explain one useful idea.', model: 'ignored', protocol: 'ignored'});
     assert.equal(result.model, model); assert.equal(result.reasoningEffort, 'max');
@@ -212,7 +214,7 @@ test('Sol and legacy Astra sessions stay independently pinned', async () => {
     const profile = brainProfile({headers: {'x-korlix-brain-voice': protocol}});
     assert.equal(profile.model, model); assert.ok(Object.isFrozen(profile));
   }
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 6);
   for (const protocol of ['unknown', '', undefined, 'toString']) {
     assert.equal(isBrainVoice({headers: {'x-korlix-brain-voice': protocol}}), false);
   }
