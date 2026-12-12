@@ -69,6 +69,7 @@ class KorlixChatCopy {
     'Calidad de imagen extra alta',
     'Qualité d’image très élevée',
   );
+  String get chatModel => _pick('Chat model', 'Modelo de chat', 'Modèle de chat');
   String get chatQuality =>
       _pick('Astra · Max', 'Astra · Máximo', 'Astra · Maximum');
   String get shape => _pick('Shape', 'Formato', 'Format');

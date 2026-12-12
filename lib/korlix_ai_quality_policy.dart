@@ -1,8 +1,8 @@
-const String kKorlixOpenAIPremiumModel = 'gpt-6.2-astra';
+const String kKorlixOpenAIPremiumModel = 'gpt-6.3-astra';
 
-const String kKorlixOpenAITextModel = 'gpt-6.2-astra';
+const String kKorlixOpenAITextModel = 'gpt-6.3-astra';
 
-const String kKorlixOpenAIStreamingModel = 'gpt-6.2-astra';
+const String kKorlixOpenAIStreamingModel = 'gpt-6.3-astra';
 
 const String kKorlixOpenAIImageModel = String.fromEnvironment(
   'KORLIX_OPENAI_IMAGE_MODEL',
