@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { assertRiciPilotAccess, createRiciAvatarToken, exposeRiciVideoHeaders } from "./rici_avatar_beta.mjs";
+import {createHubLiveCalls, connectLive, closeLive, requestedDuplex, LIVE_MODEL} from './voice/gpt_live.mjs';
 import {brainRuntimeContext} from './brain_voice/context.mjs';
 import {analyzeAgentSpreadsheet, isAgentSpreadsheetFile} from './agent_spreadsheet_memory.mjs';
 import {createBrainBilling} from './brain_voice/billing/routes.mjs';
@@ -126,13 +127,16 @@ import OpenAI from "openai";
 import korlixAstra from "./korlix_astra.cjs";
 const {createTextResponse} = korlixAstra;
 import chatQuality from "./chat_quality.cjs";
-const {CHAT_MODEL, CHAT_EFFORT, chatHistory, needsOfficialSourceSearch, chatAccuracyInstructions, imageSettings, imagePrompt, probeModelAccess} = chatQuality;
+const {CHAT_MODELS, chatModelFor, CHAT_MODEL, CHAT_EFFORT, chatHistory, needsOfficialSourceSearch, chatAccuracyInstructions, imageSettings, imagePrompt, probeModelAccess} = chatQuality;
 import pictureStudio from "./picture_studio.cjs";
 const {pictureOptions, pictureModelSettings, improvePicture} = pictureStudio;
 import logoStudio from "./logo_studio.cjs";
 import {registerLogoJobs} from "./logo_jobs.mjs";
 const {logoStudioSettings, logoBriefOptions, createDirectedLogo} = logoStudio;
 let chatModelAccess = {chat: 'checking', images: 'checking'};
+let modelCatalogAccess = {};
+const duplexAvailable = () => modelCatalogAccess[LIVE_MODEL] === 'visible' &&
+  modelCatalogAccess[CHAT_MODELS.sol] === 'visible' && korlixLiveConvoEnabledV1();
 import { toFile } from "openai/uploads";
 import { createClient } from "@supabase/supabase-js";
 import {
@@ -3701,10 +3705,12 @@ app.get("/api/health", (req, res) => {
     openAIConfigured: Boolean(process.env.OPENAI_API_KEY),
     reasoningPolicy: {model: CHAT_MODEL, effort: CHAT_EFFORT, enforced: true, featureModelOverrides: false, minOutputTokens: 32768},
     chatModel: CHAT_MODEL,
+    chatModels: CHAT_MODELS,
     chatReasoningEffort: CHAT_EFFORT,
     chatImageModel: imageSettings().model,
     chatImageQuality: imageSettings().quality,
     chatModelAccess,
+    modelCatalogAccess,
     pictureStudio: {analysisModel: CHAT_MODEL, reasoningEffort: CHAT_EFFORT, ...pictureModelSettings()},
     logoStudio: logoStudioSettings(),
     inventory: {version:1,search:true,stockLedger:true,serialTracking:true,orders:true,pictureRecognition:true},
@@ -4325,8 +4331,10 @@ Instructions:
       }
     }
 
+    const selectedModel = body.chatProfile === undefined ? CHAT_MODEL : chatModelFor(body.chatProfile);
     const response = await createTextResponse(client, {
-      model: CHAT_MODEL,
+      model: selectedModel,
+      store: false,
       input: [
         {
           role: "user",
@@ -4369,6 +4377,8 @@ Instructions:
           : `File answer: ${files.length} files`,
       content: answer,
       answer,
+      model: selectedModel,
+      reasoningEffort: CHAT_EFFORT,
       files: files.map((file) => ({
         name: file.originalname,
         mimeType: getUploadMimeType(file),
@@ -4619,6 +4629,10 @@ app.post("/api/generate", async (req, res) => {
     const eshaConsultation = isEshaConsultation(req.body);
     const copyBoxRewrite = req.body.source === 'korlix_copybox' &&
       req.body.purpose === 'copy_box_rewrite';
+    // Only the main chat picker controls this request. App-specific operations
+    // and older clients retain the flagship, regardless of stale model headers.
+    const selectedModel = req.body.chatProfile === undefined || eshaConsultation || copyBoxRewrite ||
+      req.body.mainChatMemory !== true ? CHAT_MODEL : chatModelFor(req.body.chatProfile);
     const textPolicy = eshaConsultation || copyBoxRewrite
       ? { liveSearchNeeded: false, fileRequested: false }
       : resumeTextPolicy(req.body);
@@ -4674,8 +4688,8 @@ app.post("/api/generate", async (req, res) => {
       apiKey: process.env.OPENAI_API_KEY,
     });
 
-    const normalModel = CHAT_MODEL;
-    const searchModel = CHAT_MODEL;
+    const normalModel = selectedModel;
+    const searchModel = selectedModel;
 
     const modeInstruction = fileRequested
       ? 'Create a complete, well-structured deliverable that matches the requested format and audience.'
@@ -4843,7 +4857,7 @@ Important: Live search was attempted but failed. Clearly say that current inform
 
     res.json({
       title: "Korlix AI Output",
-      model: CHAT_MODEL,
+      model: selectedModel,
       reasoningEffort: CHAT_EFFORT,
       language: languageCode,
       searched,
@@ -5828,7 +5842,7 @@ function korlixLiveConvoAgentModelProofV1() {
       : (
           String(
             CHAT_MODEL,
-          ).trim() || "gpt-6.2-astra"
+          ).trim() || "gpt-6.3-astra"
         );
 
   return {
@@ -9469,6 +9483,9 @@ async function korlixRecordVoiceUsage({user, body, limits, entitlement}) {
       usage = korlixLiveConvoBuild129RpcValue(data) || {};
     }
 
+    if (body.voiceEngine && body.voiceEngine === LIVE_MODEL) {
+      await hubLiveCalls.report(user.id,sessionId,body.ended === true || usage.allowed === false || usage.limitReached === true);
+    }
   return usage;
 }
 
@@ -9538,6 +9555,11 @@ app.post("/api/live-convo/usage", async (req, res) => {
 });
 
 app.use('/api/live-convo/session', (req, res, next) => {
+  try { req.korlixDuplex = requestedDuplex(req); }
+  catch {return res.status(400).json({error:'Choose one voice mode.'});}
+  if (req.korlixDuplex && (!duplexAvailable() ||
+      (req.headers?.['x-korlix-brain-voice'] && !brainBilling.enabled())))
+    return res.status(503).json({error:'GPT-Live is unavailable. You can still use Live Conversation.'});
   const protocol = req.headers?.['x-korlix-brain-voice'];
   if (!protocol) return next();
   if (!isBrainVoice(req)) return res.status(426).json({ok: false, error: 'Update KORLIX Brain+Voice to continue.'});
@@ -9578,7 +9600,7 @@ app.use("/api/live-convo/session", async (req, res, next) => {
 
     // Respect the existing server-owned developer grant without minting minutes.
     // Environment-only legacy access still uses the Brain ledger for Live.
-    if (brainBilling.enabled() && brainProfile(req)?.protocol === 'rici-live-v1' && !hasUnlimitedAccess(user)) {
+    if (brainBilling.enabled() && brainProfile(req)?.live === true && !hasUnlimitedAccess(user)) {
       result = await brainBilling.reserve(req, user);
     } else if (entitlement.unlimited) {
       const limits = korlixLiveConvoBuild131LimitsForEntitlement(
@@ -9616,6 +9638,7 @@ app.use("/api/live-convo/session", async (req, res, next) => {
     }
 
     req.korlixLiveConvoBuild129 = {
+      ...(req.korlixDuplex ? {maxSeconds:reservation.maxSessionSeconds} : {}),
       userId: user.id,
       sessionId,
       limits,
@@ -9687,10 +9710,11 @@ async function korlixRecordBrainVoiceUsage({userId, body, limits}) {
   return korlixRecordVoiceUsage({user, body, limits, entitlement});
 }
 
-// Brain+Voice Live answers directly in Realtime; Deep Think retains Sol Max.
+// Brain+Voice Live answers directly in Realtime; Deep Think verifies the selected profile.
 // Direct, user-authorized memory saves remain account-bound server operations.
 void checkBrainModelAccess({apiKey: korlixLiveConvoEnvStringV1('OPENAI_API_KEY')})
   .then(result => console.log('BRAIN_MODEL_ACCESS', JSON.stringify(result)));
+const hubLiveCalls = createHubLiveCalls({database:supabaseAdmin,apiKey:()=>process.env.OPENAI_API_KEY});
 const brainVoice = createBrainVoice({
   onTiming: timing => console.log('BRAIN_VOICE_TIMING', JSON.stringify(timing)),
   apiKey: () => korlixLiveConvoEnvStringV1('OPENAI_API_KEY'),
@@ -9723,6 +9747,7 @@ app.get('/api/brain-voice/health', (_req, res) => res.json({ok: true,
   directVoiceMemory: true, requiresAuthentication: true, additionalMemoryPassword: false,
   streamingAnswers: true, turnDetection: 'semantic_vad_high',
   defaultVoiceProtocol: 'rici-live-v1', liveConversation: true, deepThinkModel: BRAIN_MODEL,
+  deepThinkModels: CHAT_MODELS, fullDuplex: {model:LIVE_MODEL, enabled:duplexAvailable() && brainBilling.enabled()},
   spokenName: 'Rici', quickConnectionReplies: true, identityPolicy: 'brain-rici-v1',
   apiKeyConfigured: Boolean(korlixLiveConvoEnvStringV1('OPENAI_API_KEY')),
 }));
@@ -9771,6 +9796,7 @@ app.get("/api/live-convo/health", (req, res) => {
   return res.json({
     ok: true,
     feature: "live_convo",
+    fullDuplex: {model:LIVE_MODEL, enabled:duplexAvailable()},
     version: "v1",
     enabled: korlixLiveConvoEnabledV1(),
     apiKeyConfigured: Boolean(
@@ -9825,7 +9851,7 @@ app.post(
         });
       }
 
-      if (!req.korlixAutoEmailVoice && !req.korlixWorkforceVoice && !req.korlixFieldProofVoice && !req.korlixBookkeepingVoice && !req.korlixMusicVoice && !req.korlixCrmVoice) await korlixLiveConvoAttachAgentSessionV1({ req, user });
+      if (!req.korlixAutoEmailVoice && !req.korlixWorkforceVoice && !req.korlixFieldProofVoice && !req.korlixBookkeepingVoice && !req.korlixMusicVoice && !req.korlixDuplex && !req.korlixCrmVoice) await korlixLiveConvoAttachAgentSessionV1({ req, user });
 
       // KORLIX_LIVE_CONVO_SDP_CRLF_FIX_V1
       // Preserve the complete SDP offer, including its final CRLF.
@@ -9875,6 +9901,24 @@ app.post(
       form.set("sdp", sdpOffer);
       const safetyIdentifier =
         await korlixLiveConvoSafetyIdentifierV1(user.id);
+
+      if (req.korlixDuplex) {
+        const binding = req.korlixLiveConvoBuild129;
+        if (!binding || binding.userId !== user.id) return res.status(403).json({error:'Reconnect to verify your allowance.'});
+        const live = await connectLive({sdp:sdpOffer,apiKey,safetyIdentifier});
+        try {
+          if (res.destroyed) throw new Error('Call canceled');
+          if (req.korlixBrainMeter) await brainBilling.startedLive(req, live.id);
+          else await hubLiveCalls.start(binding,live.id);
+        } catch {
+          await closeLive(live.id,apiKey).catch(()=>{});
+          return res.status(503).json({error:'Could not verify GPT-Live minutes.'});
+        }
+        res.set('Cache-Control','no-store');
+        res.set('X-Korlix-Voice-Engine',LIVE_MODEL);
+        res.append('Access-Control-Expose-Headers','X-Korlix-Voice-Engine');
+        return res.type('application/sdp').send(live.sdp);
+      }
 
       // Opt-in on the internal avatar build. The normal voice-only path never calls Anam.
       const avatarToken = req.get("x-korlix-rici-avatar") === "1"
@@ -13262,6 +13306,16 @@ const k135zHttpServer = app.listen(port, () => {
   k135zHttpServer.once('close', () => receiptBackupRuntime.stop());
   process.once('SIGTERM', () => receiptBackupRuntime.stop());
   process.once('SIGINT', () => receiptBackupRuntime.stop());
+  const models = [...new Set([...Object.values(CHAT_MODELS), imageSettings().model,
+    korlixLiveConvoModelV1(), LIVE_MODEL, 'gpt-transcribe'])];
+  const refreshCatalog = async () => {
+    const result = await chatQuality.probeCatalogAccess({models, apiKey:process.env.OPENAI_API_KEY});
+    modelCatalogAccess = result;
+  };
+  void refreshCatalog();
+  const catalogTimer = setInterval(refreshCatalog, 300000);
+  catalogTimer.unref();
+  k135zHttpServer.once('close', () => clearInterval(catalogTimer));
   probeModelAccess({apiKey: process.env.OPENAI_API_KEY, imageModel: imageSettings().model})
     .then(result => {chatModelAccess = result;})
     .catch(() => {chatModelAccess = {chat: 'unknown', images: 'unknown'};});

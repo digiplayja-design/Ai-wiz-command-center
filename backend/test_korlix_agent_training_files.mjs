@@ -65,10 +65,11 @@ test(
         /agentTools\.includes\("agent_training"\)/,
       );
 
-      assert.match(
-        source,
-        /OPENAI_AGENT_TRAINING_FILE_MODEL/,
-      );
+      // The deployed backend pins this request to the shared model policy.
+      const trainingRoute = source.slice(source.indexOf(route), source.indexOf('const trainingDraft =', source.indexOf(route)));
+      assert.match(trainingRoute, source === backendServer
+        ? /createTextResponse\(openai,\s*\{\s*model: CHAT_MODEL/
+        : /OPENAI_AGENT_TRAINING_FILE_MODEL/);
 
       assert.match(
         source,
