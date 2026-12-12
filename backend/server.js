@@ -9637,15 +9637,22 @@ app.use("/api/live-convo/session", async (req, res, next) => {
       });
     }
 
+    // The Hub RPC returns the plan ceiling separately from remaining time.
+    // Use the smaller allowance for both the client timer and server lease.
+    const liveReservation = req.korlixDuplex ? {
+      ...reservation,
+      maxSessionSeconds: Math.min(reservation.maxSessionSeconds,
+        reservation.remainingSeconds ?? reservation.maxSessionSeconds),
+    } : reservation;
     req.korlixLiveConvoBuild129 = {
-      ...(req.korlixDuplex ? {maxSeconds:reservation.maxSessionSeconds} : {}),
+      ...(req.korlixDuplex ? {maxSeconds:liveReservation.maxSessionSeconds} : {}),
       userId: user.id,
       sessionId,
       limits,
       ...korlixLiveConvoBuild131EntitlementFields(entitlement),
     };
 
-    korlixLiveConvoBuild129ExposeHeaders(res, autoEmailVoiceBridge.limits(req,reservation));
+    korlixLiveConvoBuild129ExposeHeaders(res, autoEmailVoiceBridge.limits(req,liveReservation));
     res.once('close', () => {
       if (req.korlixBrainMeter && !res.writableFinished) void brainBilling.end(user.id, sessionId).catch(() => {});
     });
@@ -9905,6 +9912,8 @@ app.post(
       if (req.korlixDuplex) {
         const binding = req.korlixLiveConvoBuild129;
         if (!binding || binding.userId !== user.id) return res.status(403).json({error:'Reconnect to verify your allowance.'});
+        if (!Number.isSafeInteger(binding.maxSeconds) || binding.maxSeconds <= 0)
+          return res.status(429).json({error:'Voice minutes unavailable.'});
         const live = await connectLive({sdp:sdpOffer,apiKey,safetyIdentifier});
         try {
           if (res.destroyed) throw new Error('Call canceled');

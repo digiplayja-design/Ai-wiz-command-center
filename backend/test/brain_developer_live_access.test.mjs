@@ -31,7 +31,7 @@ const runtime = [
 ].join('\n');
 
 function fixture(t, {account = {id: owner, is_disabled: false}, rawUser = {}, headers = {},
-  body = {}, environmentOnly = false, noMinutes = false} = {}) {
+  body = {}, environmentOnly = false, noMinutes = false, hubSeconds = null} = {}) {
   const events = [];
   const user = authenticatedDeveloperUser({id: owner, email_confirmed_at: '2026-01-01', ...rawUser}, account);
   const billing = createBrainBilling({
@@ -91,7 +91,12 @@ function fixture(t, {account = {id: owner, is_disabled: false}, rawUser = {}, he
       assert.equal(userId, owner);
       events.push('unlimited.cancel');
     },
-    korlixLiveConvoBuild129Reserve: async () => assert.fail('Brain Live must not use the ordinary allowance'),
+    korlixLiveConvoBuild129Reserve: async () => {
+      if (hubSeconds == null) assert.fail('Brain Live must not use the ordinary allowance');
+      const limits = {tier:'enterprise',maxSessionSeconds:1800,maxResponses:200};
+      return {sessionId:paidSession,limits,
+        reservation:{...limits,allowed:true,sessionId:paidSession,remainingSeconds:hubSeconds}};
+    },
     korlixLiveConvoBuild129Cancel: async () => assert.fail('Wrong session cleanup'),
     korlixLiveConvoBuild129ExposeHeaders: (res, reservation) => { res.reservation = reservation; },
     autoEmailVoiceBridge: {limits: (_req, reservation) => reservation},
@@ -338,4 +343,14 @@ test('full-duplex Brain reserves paid minutes before the provider may start',asy
   assert.deepEqual(f.events,['billing.reserve']);
   await f.billing.startedLive(f.req,'live_abc');
   assert.deepEqual(f.events,['billing.reserve','billing.start']);
+});
+
+test('Hub GPT-Live lease and response respect the shorter remaining monthly allowance',async t=>{
+  const f=fixture(t,{headers:{'x-korlix-brain-voice':'','x-korlix-voice-engine':'gpt-live-1.1'},hubSeconds:7});
+  f.req.korlixDuplex=true;
+  await f.run();
+  assert.equal(f.nextCalls,1);
+  assert.equal(f.req.korlixLiveConvoBuild129.maxSeconds,7);
+  assert.equal(f.res.reservation.maxSessionSeconds,7);
+  assert.deepEqual(f.events,[]);
 });
