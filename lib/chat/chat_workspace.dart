@@ -291,6 +291,8 @@ class KorlixChatModeBar extends StatelessWidget {
     required this.imageMode,
     required this.busy,
     required this.onModeChanged,
+    this.chatProfile = 'astra',
+    this.onChatProfileChanged,
     required this.size,
     required this.style,
     required this.onSizeChanged,
@@ -299,6 +301,8 @@ class KorlixChatModeBar extends StatelessWidget {
   });
   final bool imageMode, busy;
   final void Function(bool) onModeChanged;
+  final String chatProfile;
+  final ValueChanged<String>? onChatProfileChanged;
   final String size, style, languageCode;
   final ValueChanged<String> onSizeChanged, onStyleChanged;
   @override
@@ -327,10 +331,32 @@ class KorlixChatModeBar extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 6),
-        Text(
-          imageMode ? copy.imageQuality : copy.chatQuality,
-          style: const TextStyle(fontSize: 12),
-        ),
+        if (imageMode || onChatProfileChanged == null)
+          Text(
+            imageMode ? copy.imageQuality : copy.chatQuality,
+            style: const TextStyle(fontSize: 12),
+          )
+        else
+          DropdownButtonFormField<String>(
+            key: const ValueKey('korlix-chat-profile'),
+            initialValue: chatProfile,
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: copy.chatModel,
+              isDense: true,
+              prefixIcon: const Icon(Icons.auto_awesome_outlined, size: 18),
+              border: const OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(value: 'astra', child: Text('GPT-6.3 Astra · Max')),
+              DropdownMenuItem(value: 'sol', child: Text('GPT-6.2 Sol · Max')),
+              DropdownMenuItem(value: 'terra', child: Text('GPT-6.1 Terra · Max')),
+              DropdownMenuItem(value: 'luna', child: Text('GPT-6 Luna · Max')),
+            ],
+            onChanged: busy ? null : (value) {
+              if (value != null) onChatProfileChanged!(value);
+            },
+          ),
         if (imageMode) ...[
           const SizedBox(height: 10),
           Wrap(

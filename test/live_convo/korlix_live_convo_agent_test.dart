@@ -12,7 +12,7 @@ void main() {
     }
   });
   test('document proof accepts both models during the server rollout', () {
-    for (final model in ['gpt-6-astra', 'gpt-6.2-astra']) {
+    for (final model in ['gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra']) {
       final proof = KorlixLiveConvoAgentModelProof.fromJson({
         'liveDocsDocumentModel': model,
         'liveDocsReasoningEffort': 'max',

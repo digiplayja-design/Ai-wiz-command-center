@@ -566,7 +566,7 @@ class KorlixLiveConvoAgentModelProof {
   }
 
   bool get provesAstraDocumentReasoning {
-    return const {'gpt-6-astra', 'gpt-6.2-astra'}.contains(liveDocsDocumentModel) &&
+    return const {'gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra'}.contains(liveDocsDocumentModel) &&
         liveDocsReasoningEffort == 'max';
   }
 }

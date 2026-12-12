@@ -135,6 +135,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'auth/korlix_http.dart' as http;
+import 'live_convo/gpt_live_screen.dart';
 import 'package:http/http.dart' as raw_http;
 import 'package:http_parser/http_parser.dart' as http_parser;
 import 'package:pdf/pdf.dart';
@@ -5907,6 +5908,7 @@ class _CommandCenterScreenState extends State<CommandCenterScreen>
   bool _emailEnhancerOpening = false;
   bool _textWorkspaceOpening = false;
   String _pendingChatPrompt = '';
+  String _chatProfile = 'astra';
   bool _pendingChatIsImage = false;
   String? _pendingChatTopicId;
   bool _fixCreditReportMode = false;
@@ -7468,6 +7470,7 @@ class _CommandCenterScreenState extends State<CommandCenterScreen>
         ..remove('Content-Type');
       request.headers.addAll(headers);
 
+      request.fields['chatProfile'] = _chatProfile;
       request.fields['prompt'] = prompt;
       request.fields['question'] = prompt;
       request.fields['language'] = _selectedLanguage;
@@ -7716,7 +7719,8 @@ class _CommandCenterScreenState extends State<CommandCenterScreen>
         kind: 'text',
         endpoint: '/api/generate',
         payload: {'command': command, 'language': _selectedLanguage,
-          'history': selectedHistory, 'topicId': topicId, 'mainChatMemory': true},
+          'history': selectedHistory, 'topicId': topicId, 'mainChatMemory': true,
+          'chatProfile': _chatProfile},
         prompt: command,
         language: _selectedLanguage,
         topicId: topicId,
@@ -13622,17 +13626,17 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     }
   }
 
-  Future<void> _openLiveConvoAudioTest({bool schedulingMode = false, bool startAudioOnOpen = false}) async {
+  Future<void> _openLiveConvoAudioTest({bool schedulingMode = false, bool startAudioOnOpen = false, bool duplex = false}) async {
     if (_liveConvoOpening) return;
     _liveConvoOpening = true;
     try {
-      await _openLiveConvoSession(schedulingMode: schedulingMode, startAudioOnOpen: startAudioOnOpen);
+      await _openLiveConvoSession(schedulingMode: schedulingMode, startAudioOnOpen: startAudioOnOpen, duplex: duplex);
     } finally {
       _liveConvoOpening = false;
     }
   }
 
-  Future<void> _openLiveConvoSession({required bool schedulingMode, required bool startAudioOnOpen}) async {
+  Future<void> _openLiveConvoSession({required bool schedulingMode, required bool startAudioOnOpen, required bool duplex}) async {
     // KORLIX_AI_CONSENT_GATE_BUILD131_V1_LIVE_CONVO_BEGIN
     final korlixThirdPartyAiConsentGranted =
         await ensureKorlixThirdPartyAiConsent(
@@ -13664,6 +13668,27 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     }
 
     if (!mounted) {
+      return;
+    }
+
+    if (duplex) {
+      final revision = kKorlixAuthRevision.value;
+      final base = '$kKorlixBackendBaseUrl/api/live-convo';
+      await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+        builder: (_) => GptLiveScreen(
+          accountChanges: kKorlixAuthRevision,
+          sameAccount: () => kKorlixAuthRevision.value == revision &&
+              (kKorlixAccessToken?.isNotEmpty ?? false),
+          connect: (offer) => http.post(Uri.parse('$base/session'),
+            headers: {..._authHeaders(), 'Content-Type': 'application/sdp',
+              'Accept': 'application/sdp, application/json',
+              'X-Korlix-Voice-Engine': GptLiveMeter.engine,
+              'X-Korlix-Live-Convo-Agent': 'general'},
+            body: offer),
+          report: (usage) => http.post(Uri.parse('$base/usage'),
+            headers: _authHeaders(), body: jsonEncode(usage)),
+        ),
+      ));
       return;
     }
 
@@ -13911,6 +13936,8 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 KorlixChatModeBar(imageMode: _imaginePictureMode, busy: _loading,
+                  chatProfile: _chatProfile,
+                  onChatProfileChanged: (value) => setState(() => _chatProfile = value),
                   languageCode: _selectedLanguage,
                   size: _chatImageSize, style: _chatImageStyle,
                   onModeChanged: _setChatMode,
@@ -13948,6 +13975,11 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
                   )
                 else
                   KorlixLiveConvoButton(onPressed: _loading ? null : _openLiveConvoAudioTest),
+                TextButton.icon(
+                  onPressed: _loading ? null : () => _openLiveConvoAudioTest(duplex: true),
+                  icon: const Icon(Icons.graphic_eq_rounded),
+                  label: const Text('GPT-Live · Talk while Rici speaks'),
+                ),
                 const SizedBox(height: 14),
                 // KORLIX_LIVE_CONVO_HERO_HOME_SLOT_BUILD131_END
                 KorlixActionSection(
