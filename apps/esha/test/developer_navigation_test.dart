@@ -141,6 +141,34 @@ Future<void> _tab(WidgetTester tester, String label, int index) async {
 }
 
 void main() {
+  testWidgets('catalog filters and planner shortcuts stay in sync', (
+    tester,
+  ) async {
+    final f = _NavigationFixture();
+    await f.initialize();
+    addTearDown(f.close);
+    await tester.pumpWidget(EshaApp(controller: f.controller));
+    await tester.pumpAndSettle();
+    await _signIn(tester);
+    final search = find.byKey(const Key('catalog-search'));
+    await tester.ensureVisible(search);
+    await tester.enterText(search, 'sugar glass');
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 12 products'), findsOneWidget);
+    await _tapVisible(tester, find.byKey(const Key('catalog-budget')));
+    expect(find.text('0 of 12 products'), findsOneWidget);
+    await _tapVisible(tester, find.text('Clear filters'));
+    expect(find.text('12 of 12 products'), findsOneWidget);
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    await _tab(tester, 'Ask Esha', 1);
+    await _tapVisible(tester, find.widgetWithText(ChoiceChip, 'Chat with Esha'));
+    await _tab(tester, 'Discover', 0);
+    await _tapVisible(tester, find.text('Find my beauty edit'));
+    expect(find.text('What are we creating?'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    f.close();
+  });
+
   testWidgets(
     'server-granted developer signs in and can tap every beauty tab and local actions without paid AI',
     (tester) async {

@@ -234,6 +234,34 @@ void main() {
     },
   );
 
+  test('reopened looks reproduce strength without saving a photo', () async {
+    final f = await _ready();
+    f.c.selfie.setIntensity(.75);
+    final original = await _render(f.c);
+    expect(f.c.saveLook(), isTrue);
+    expect(f.c.saveLook(), isTrue);
+    final stored = Vanity.fromJson(f.c.vanity.toJson()).looks.single;
+    expect(stored.toJson().keys, [
+      'id',
+      'strength',
+      'shade',
+      'finish',
+      'lashes',
+    ]);
+    expect(stored.strength, 75);
+    f.c.selfie.setIntensity(.2);
+    f.c.setStudio(stored);
+    expect(listEquals(await _render(f.c), original), isTrue);
+    f.c.selfie.setIntensity(.4);
+    f.c.setStudio(f.c.vanity.studio.copyWith(finish: 'Gloss'));
+    expect(f.c.selfie.intensity, .4);
+    f.c.selfie.removePhoto();
+    f.c.setStudio(stored);
+    await f.selectPhoto();
+    expect(f.c.selfie.intensity, .75);
+    expect(StudioLook.fromJson({'id': 'old'}).strength, isNull);
+  });
+
   test(
     'opening a saved look activates its makeup after Original comparison',
     () async {

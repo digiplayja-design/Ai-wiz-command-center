@@ -26,7 +26,10 @@ class ChatTurn {
   Json toJson() => {
     'role': role,
     'content': content.length > 1500
-        ? content.substring(0, _isHighSurrogate(content.codeUnitAt(1499)) ? 1499 : 1500)
+        ? content.substring(
+            0,
+            _isHighSurrogate(content.codeUnitAt(1499)) ? 1499 : 1500,
+          )
         : content,
   };
 }
@@ -386,10 +389,18 @@ class EshaController extends ChangeNotifier {
       return;
     }
     final current = vanity.studio;
-    if (look.shade != current.shade ||
-        look.finish != current.finish ||
-        look.lashes != current.lashes) {
-      sync.update(vanity.copyWith(studio: look));
+    if (!look.sameStyle(current)) {
+      // Keep the saved ID and intensity off the live style. Later edits
+      // should leave the strength slider where the user last set it.
+      final style = StudioLook(
+        shade: look.shade,
+        finish: look.finish,
+        lashes: look.lashes,
+      );
+      sync.update(vanity.copyWith(studio: style));
+    }
+    if (look.id.isNotEmpty && look.strength != null) {
+      selfie.restoreStrength(look.strength!);
     }
     // Selecting a look expresses preview intent, including reselecting the
     // same shade while comparing Original. Only ready, aligned photos can show it.
@@ -399,7 +410,7 @@ class EshaController extends ChangeNotifier {
   bool saveRoutine() {
     if (!_requireAppAccess()) return false;
     final result = recommendation;
-    if (!result.complete || !sync.canEdit) return false;
+    if (!result.complete || !canEditCollection) return false;
     final saved = SavedRoutine(
       id: const Uuid().v4(),
       name: goals[vanity.prefs.goal]!.title,
@@ -420,9 +431,13 @@ class EshaController extends ChangeNotifier {
           )
           .toList(),
     );
-    sync.update(
-      vanity.copyWith(routines: [saved, ...vanity.routines].take(30).toList()),
-    );
+    if (vanity.routines.any(saved.sameEdit)) return true;
+    if (vanity.routines.length >= 30) {
+      notice = 'My Vanity holds 30 edits. Remove one to save another.';
+      _changed();
+      return false;
+    }
+    sync.update(vanity.copyWith(routines: [saved, ...vanity.routines]));
     return true;
   }
 
@@ -436,15 +451,22 @@ class EshaController extends ChangeNotifier {
   }
 
   bool saveLook() {
-    if (!_requireAppAccess() || !sync.canEdit) return false;
-    sync.update(
-      vanity.copyWith(
-        looks: [
-          vanity.studio.copyWith(id: const Uuid().v4()),
-          ...vanity.looks,
-        ].take(50).toList(),
-      ),
+    if (!_requireAppAccess() || !canEditCollection) return false;
+    final saved = vanity.studio.copyWith(
+      id: const Uuid().v4(),
+      strength: (selfie.intensity * 100).round(),
     );
+    if (vanity.looks.any(
+      (look) => saved.sameStyle(look) && saved.strength == look.strength,
+    )) {
+      return true;
+    }
+    if (vanity.looks.length >= 50) {
+      notice = 'My Vanity holds 50 looks. Remove one to save another.';
+      _changed();
+      return false;
+    }
+    sync.update(vanity.copyWith(looks: [saved, ...vanity.looks]));
     return true;
   }
 
@@ -638,7 +660,8 @@ class EshaController extends ChangeNotifier {
           error.status == 403 ||
           error.status == 413 ||
           error.code == 'consultation_input_too_long') {
-        chatError = error.status == 413 || error.code == 'consultation_input_too_long'
+        chatError =
+            error.status == 413 || error.code == 'consultation_input_too_long'
             ? 'Try a shorter question or start a new chat to reduce the conversation length.'
             : error.code == 'request_finished'
             ? 'That request finished without an available reply. You can send a new question when you are ready.'

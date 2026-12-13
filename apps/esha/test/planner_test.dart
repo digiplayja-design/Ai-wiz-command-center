@@ -5,6 +5,18 @@ import 'fixtures.dart';
 
 void main() {
   final catalog = fixtureCatalog();
+  test('search combines shade, finish, category and brand', () {
+    List<String> results(String query) => catalog.products
+        .where((item) => item.matchesSearch(query))
+        .map((item) => item.id)
+        .toList();
+    expect(results('  BEIGE   satin  elf '), ['elf-o-face-dirty-talk']);
+    expect(results('glass clear'), ['nyx-butter-gloss']);
+    expect(results('fragrance-free'), contains('native-wash-unscented'));
+    expect(results('dewy lipstick'), isEmpty);
+    expect(results('  '), hasLength(catalog.products.length));
+  });
+
   test('a complete routine never exceeds the new-product budget', () {
     for (final goal in goals.keys) {
       for (var budget = 10; budget <= 100; budget++) {

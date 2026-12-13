@@ -543,6 +543,7 @@ class SelfieStudioController extends ChangeNotifier {
     final generation = ++_generation;
     busy = true;
     error = null;
+    busyMessage = 'Choose a selfie from your photos…';
     notifyListeners();
     bool current() => !_disposed && generation == _generation && _allowed;
     try {
@@ -671,6 +672,13 @@ class SelfieStudioController extends ChangeNotifier {
       return;
     }
     showOriginal = value;
+    notifyListeners();
+  }
+
+  // A saved look may be opened before the user picks a new selfie.
+  void restoreStrength(int percent) {
+    if (!canChoose) return;
+    intensity = percent.clamp(15, 85) / 100;
     notifyListeners();
   }
 

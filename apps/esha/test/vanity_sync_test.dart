@@ -24,7 +24,30 @@ Future<void> settle() async {
   }
 }
 
+class _NoCache extends MemoryStore {
+  @override
+  Future<void> write(String key, String value) async {
+    throw StateError('Device storage full');
+  }
+}
+
 void main() {
+  test('cache failure cannot roll back a confirmed cloud save', () async {
+    final gateway = Gateway()
+      ..load = () async => VanityRecord(Vanity(owned: ['restored']), 4);
+    final sync = VanitySync(gateway: gateway, storage: _NoCache());
+    addTearDown(sync.dispose);
+    await sync.attach(accountA);
+    expect(sync.value.owned, ['restored']);
+    expect(sync.confirmedVersion, 4);
+    sync.update(Vanity(owned: ['updated']));
+    await settle();
+    expect(sync.status, SyncState.saved);
+    expect(sync.message, contains('local copy'));
+    expect(sync.confirmedVersion, 5);
+    expect(sync.dirty, isFalse);
+  });
+
   test('a restarted offline draft cannot overwrite a newer account', () async {
     final store = MemoryStore();
     var writes = 0;

@@ -36,6 +36,7 @@ class EshaHome extends StatefulWidget {
 
 class _EshaHomeState extends State<EshaHome> with WidgetsBindingObserver {
   int selected = 0;
+  int guideRequest = 0;
   EshaController get c => widget.controller;
   @override
   void initState() {
@@ -62,7 +63,13 @@ class _EshaHomeState extends State<EshaHome> with WidgetsBindingObserver {
     }
   }
 
+  void openGuide() {
+    guideRequest++;
+    go(1);
+  }
+
   void go(int index) {
+    FocusManager.instance.primaryFocus?.unfocus();
     if (selected == 1 && index != 1 && c.voice.canStop) c.voice.pause();
     setState(() => selected = index);
   }
@@ -131,18 +138,19 @@ class _EshaHomeState extends State<EshaHome> with WidgetsBindingObserver {
                             children: [
                               DiscoverScreen(
                                 controller: c,
-                                onConsult: () => go(1),
+                                onConsult: openGuide,
                                 onMembership: membership,
                               ),
                               ConsultScreen(
                                 controller: c,
+                                guideRequest: guideRequest,
                                 onMembership: membership,
                               ),
                               StudioScreen(controller: c),
                               VanityScreen(
                                 controller: c,
                                 onDiscover: () => go(0),
-                                onConsult: () => go(1),
+                                onConsult: openGuide,
                                 onStudio: () => go(2),
                               ),
                             ],
@@ -215,19 +223,36 @@ class DiscoverScreen extends StatefulWidget {
 }
 
 class _DiscoverScreenState extends State<DiscoverScreen> {
-  String category = 'All', query = '';
+  final search = TextEditingController();
+  String category = 'All';
+  bool withinBudget = false;
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  void _resetFilters() {
+    search.clear();
+    setState(() {
+      category = 'All';
+      withinBudget = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) =>
       EntitledContent(controller: widget.controller, builder: _buildContent);
   Widget _buildContent(BuildContext context) {
     final c = widget.controller;
+    final budget = c.vanity.prefs.budget * 100;
     final products = c.catalog.products
         .where(
           (p) =>
               (category == 'All' || p.category == category) &&
-              '${p.name} ${p.brand} ${p.category}'.toLowerCase().contains(
-                query.toLowerCase(),
-              ),
+              (!withinBudget || (p.pricedUsd && p.priceCents! <= budget)) &&
+              p.matchesSearch(search.text),
         )
         .toList();
     return PageBody(
@@ -300,12 +325,20 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         ),
         TextField(
           key: const Key('catalog-search'),
-          decoration: const InputDecoration(
-            hintText: 'Search products or brands',
-            prefixIcon: Icon(Icons.search),
+          controller: search,
+          decoration: InputDecoration(
+            hintText: 'Brand, shade, finish or texture',
+            prefixIcon: const Icon(Icons.search),
             labelText: 'Search the beauty shelf',
+            suffixIcon: search.text.isEmpty
+                ? null
+                : IconButton(
+                    onPressed: () => setState(search.clear),
+                    tooltip: 'Clear search',
+                    icon: const Icon(Icons.close),
+                  ),
           ),
-          onChanged: (value) => setState(() => query = value),
+          onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 14),
         SingleChildScrollView(
@@ -331,11 +364,35 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                 .toList(),
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            FilterChip(
+              key: const Key('catalog-budget'),
+              selected: withinBudget,
+              selectedColor: blush,
+              label: Text('Up to ${usd(budget)} each'),
+              onSelected: (selected) => setState(() => withinBudget = selected),
+            ),
+            if (withinBudget || category != 'All' || search.text.isNotEmpty)
+              TextButton(
+                onPressed: _resetFilters,
+                child: const Text('Clear filters'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text(
+          '${products.length} of ${c.catalog.products.length} products',
+          style: const TextStyle(color: muted, fontSize: 13),
+        ),
+        const SizedBox(height: 12),
         if (products.isEmpty)
           const EshaPanel(
             child: Text(
-              'No products match that search. Try another name or category.',
+              'No matches. Try clearing filters or searching for a different shade or brand.',
             ),
           )
         else
@@ -351,9 +408,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                 style: TextStyle(fontFamily: 'Georgia', fontSize: 23),
               ),
               const SizedBox(height: 8),
-              const Text(
-                'Esha membership is being prepared: 3 days free for eligible subscribers, then US \$4.99 per month. Your store will show the available offer and local price.',
-              ),
+              Text(c.purchases.accessMessage),
               const SizedBox(height: 8),
               TextButton.icon(
                 onPressed: widget.onMembership,
@@ -378,7 +433,9 @@ class ConsultScreen extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onMembership,
+    this.guideRequest = 0,
   });
+  final int guideRequest;
   final EshaController controller;
   final VoidCallback onMembership;
   @override
@@ -399,6 +456,10 @@ class _ConsultScreenState extends State<ConsultScreen> {
   @override
   void didUpdateWidget(covariant ConsultScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.guideRequest != oldWidget.guideRequest) {
+      live = false;
+      voice = false;
+    }
     if (_questionEpoch != widget.controller.accountEpoch) {
       _questionEpoch = widget.controller.accountEpoch;
       question.clear();
@@ -419,6 +480,7 @@ class _ConsultScreenState extends State<ConsultScreen> {
   Widget _buildContent(BuildContext context) {
     final c = widget.controller, prefs = widget.controller.vanity.prefs;
     return PageBody(
+      key: ValueKey((widget.guideRequest, live, voice)),
       children: [
         const PageHeading(
           'YOUR BEAUTY COMPANION',
@@ -929,7 +991,9 @@ class _ConsultScreenState extends State<ConsultScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(discard ? 'Discard pending question?' : 'Start a new chat?'),
+        title: Text(
+          discard ? 'Discard pending question?' : 'Start a new chat?',
+        ),
         content: Text(
           discard
               ? 'This removes the retry from this device. It cannot cancel a request already sent or restore a consultation. A new question may use another consultation.'
@@ -1284,7 +1348,7 @@ class StudioScreen extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         const Text(
-          'This is an approximate cosmetic preview, not an exact product-shade match. Lighting and screens affect color. Saving keeps only the shade, finish and lash settings; your photo is not synced.',
+          'Lighting and screens affect color. This preview is approximate. Saved looks keep the shade, finish, lashes and makeup strength. Your photo stays on this device.',
           style: TextStyle(color: muted, fontSize: 12),
         ),
       ],
@@ -1424,7 +1488,12 @@ class _VanityScreenState extends State<VanityScreen> {
                         ),
                       ),
                       Text(
-                        '${look.lashes} lashes · saved settings, no photo',
+                        [
+                          '${look.lashes} lashes',
+                          if (look.strength != null)
+                            '${look.strength}% strength',
+                          'no photo',
+                        ].join(' · '),
                         style: const TextStyle(color: muted),
                       ),
                       Wrap(
@@ -1623,36 +1692,39 @@ class SyncPanel extends StatelessWidget {
                   child: const Text('Retry sync'),
                 ),
                 TextButton(
-                  onPressed: sync.checking ? null : () async {
-                    final epoch = controller.accountEpoch;
-                    final draft = sync.value;
-                    final replace = await showDialog<bool>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: const Text('Load the account version?'),
-                        content: const Text(
-                          'This replaces the local draft for this account with the latest saved account collection. Your guest collection stays separate.',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context, false),
-                            child: const Text('Keep my draft'),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(context, true),
-                            child: const Text('Load account version'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (replace == true &&
-                        context.mounted &&
-                        controller.accountEpoch == epoch &&
-                        controller.hasAppAccess &&
-                        identical(draft, sync.value)) {
-                      await sync.loadAccountVersion();
-                    }
-                  },
+                  onPressed: sync.checking
+                      ? null
+                      : () async {
+                          final epoch = controller.accountEpoch;
+                          final draft = sync.value;
+                          final replace = await showDialog<bool>(
+                            context: context,
+                            builder: (context) => AlertDialog(
+                              title: const Text('Load the account version?'),
+                              content: const Text(
+                                'This replaces the local draft for this account with the latest saved account collection. Your guest collection stays separate.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.pop(context, false),
+                                  child: const Text('Keep my draft'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.pop(context, true),
+                                  child: const Text('Load account version'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (replace == true &&
+                              context.mounted &&
+                              controller.accountEpoch == epoch &&
+                              controller.hasAppAccess &&
+                              identical(draft, sync.value)) {
+                            await sync.loadAccountVersion();
+                          }
+                        },
                   child: const Text('Load account version'),
                 ),
               ],

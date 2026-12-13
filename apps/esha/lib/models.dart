@@ -59,6 +59,29 @@ class Product {
   bool get pricedUsd => priceCents != null && currency == 'USD';
   String get priceLabel =>
       pricedUsd ? '${usd(priceCents!)} USD' : 'Check current price';
+  bool matchesSearch(String query) {
+    String normalize(String text) => text
+        .toLowerCase()
+        .replaceAll('.', '')
+        .replaceAll(RegExp(r'[\s/—·-]+'), ' ')
+        .trim();
+    final terms = normalize(query);
+    if (terms.isEmpty) return true;
+    final searchable = normalize(
+      [
+        brand,
+        name,
+        category,
+        ...shadeNames,
+        ...finishTags,
+        ...textureTags,
+        if (fragrance == 'none') 'fragrance free unscented',
+        if (fragrance == 'scented') 'scented',
+      ].join(' '),
+    );
+    return terms.split(' ').every(searchable.contains);
+  }
+
   Json toContext() => {
     'id': id,
     'brand': brand,
@@ -183,28 +206,39 @@ class StudioLook {
     this.shade = 0,
     this.finish = 'Satin',
     this.lashes = 'Soft',
+    this.strength,
   });
   factory StudioLook.fromJson(Json j) => StudioLook(
     id: j['id'] is String ? j['id'] as String : '',
     shade: j['shade'] is int ? (j['shade'] as int).clamp(0, 3) : 0,
     finish: choice(j['finish'], ['Satin', 'Gloss'], 'Satin'),
     lashes: choice(j['lashes'], ['Soft', 'Wispy', 'Bold'], 'Soft'),
+    strength: j['strength'] is int
+        ? (j['strength'] as int).clamp(15, 85)
+        : null,
   );
   final String id, finish, lashes;
+  final int? strength;
   final int shade;
   StudioLook copyWith({
     String? id,
     int? shade,
     String? finish,
     String? lashes,
+    int? strength,
   }) => StudioLook(
     id: id ?? this.id,
     shade: shade ?? this.shade,
     finish: finish ?? this.finish,
     lashes: lashes ?? this.lashes,
+    strength: strength ?? this.strength,
   );
+  bool sameStyle(StudioLook other) =>
+      shade == other.shade && finish == other.finish && lashes == other.lashes;
+
   Json toJson({bool includeId = true}) => {
     if (includeId) 'id': id,
+    if (includeId && strength != null) 'strength': strength,
     'shade': shade,
     'finish': finish,
     'lashes': lashes,
@@ -237,6 +271,13 @@ class SavedRoutine {
   final int costCents;
   final BeautyPreferences prefs;
   final List<Json> items;
+  bool sameEdit(SavedRoutine other) {
+    Json snapshot(SavedRoutine routine) => routine.toJson()
+      ..remove('createdAt')
+      ..remove('id');
+    return _sameJson(snapshot(this), snapshot(other));
+  }
+
   Json toJson() => {
     'id': id,
     'name': name,

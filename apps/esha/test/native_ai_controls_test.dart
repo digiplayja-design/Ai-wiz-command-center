@@ -159,19 +159,22 @@ void main() {
     expect(f.questions, hasLength(1));
   });
 
-  test('only catalog matches are offered and new chat clears history', () async {
-    final f = AiFixture();
-    await f.start();
-    addTearDown(f.close);
-    f.controller.setAiSharingConsent(true);
-    await f.controller.ask('What goes with gloss?');
-    final answer = f.controller.chat.last;
-    expect(answer.products.single.id, 'elf-soft-glam');
-    expect(answer.toJson().keys, ['role', 'content']);
-    f.controller.clearChat();
-    await f.controller.ask('My second question');
-    expect(f.questions.last['history'], isEmpty);
-  });
+  test(
+    'only catalog matches are offered and new chat clears history',
+    () async {
+      final f = AiFixture();
+      await f.start();
+      addTearDown(f.close);
+      f.controller.setAiSharingConsent(true);
+      await f.controller.ask('What goes with gloss?');
+      final answer = f.controller.chat.last;
+      expect(answer.products.single.id, 'elf-soft-glam');
+      expect(answer.toJson().keys, ['role', 'content']);
+      f.controller.clearChat();
+      await f.controller.ask('My second question');
+      expect(f.questions.last['history'], isEmpty);
+    },
+  );
 
   test('live AI requires explicit account consent and optional preferences stay excluded', () async {
     final f = AiFixture();
@@ -326,6 +329,43 @@ void main() {
       );
     },
   );
+
+  testWidgets('a failed chat can be discarded without another send', (
+    tester,
+  ) async {
+    final f = AiFixture()..failConsult = true;
+    await f.start();
+    addTearDown(f.close);
+    final c = f.controller;
+    c.setAiSharingConsent(true);
+    await c.ask('A lipstick?');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConsultScreen(controller: c, onMembership: () {}),
+        ),
+      ),
+    );
+    Future<void> tap(String label) async {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Chat with Esha');
+    await tap('Discard pending question');
+    await tap('Cancel');
+    expect(c.hasPendingQuestion, isTrue);
+    await tap('Discard pending question');
+    await tap('Discard');
+    expect(c.hasPendingQuestion, isFalse);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(f.questions, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    f.close();
+  });
 
   testWidgets(
     'report dialog sends only on explicit tap and keeps errors visible',
