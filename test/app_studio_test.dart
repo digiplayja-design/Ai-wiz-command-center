@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:ai_wiz_command_center/app_studio/studio_builder.dart';
+import 'package:ai_wiz_command_center/app_studio/studio_data.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -214,6 +216,15 @@ Future<void> tap(WidgetTester t, Finder f) async {
   await t.ensureVisible(f);
   await t.tap(f);
   await t.pumpAndSettle();
+}
+
+// The busy indicator keeps animating underneath the confirmation dialog.
+Future<void> tapWhileBusy(WidgetTester t, Finder f) async {
+  await t.ensureVisible(f);
+  await t.tap(f);
+  await t.pump();
+  await t.pump(const Duration(milliseconds: 400));
+  await t.pump(const Duration(milliseconds: 400));
 }
 
 Future<void> close(WidgetTester t) async {
@@ -568,11 +579,173 @@ void main() {
     expect(find.text('Build interrupted. Credit returned.'), findsOneWidget);
     await close(t);
   });
+  for (final mode in ['quick', 'professional', 'autonomous']) {
+    testWidgets('Select $mode and preserve it while creating a project', (
+      t,
+    ) async {
+      final client = FakeApps()..advanced = true;
+      await show(t, client, width: 390, scale: 1.25);
+      await tap(t, find.text(buildChoices[mode]!.$1));
+      await t.enterText(
+        find.widgetWithText(TextField, 'Your app idea'),
+        'Make me a calendar for my team',
+      );
+      await tapWhileBusy(t, find.text('Build my app · 1 credit'));
+      if (mode == 'autonomous') {
+        expect(client.creates, isEmpty);
+        await tap(t, find.text('Start build'));
+        expect(client.builds.single['backgroundConsent'], isTrue);
+      }
+      expect(client.builds.single['mode'] ?? 'quick', mode);
+      expect(client.builds.single['version'], 0);
+      await close(t);
+    });
+  }
+  testWidgets('Review dictation as text before any build or external action', (
+    t,
+  ) async {
+    final client = FakeApps()..advanced = true;
+    await show(t, client);
+    await tap(t, find.text('Tell Rici'));
+    await t.enterText(
+      find.widgetWithText(TextField, 'Review your instructions'),
+      'Build a workspace for my repair shop',
+    );
+    await tap(t, find.text('Use instructions'));
+    expect(find.text('Build a workspace for my repair shop'), findsOneWidget);
+    expect(client.creates, isEmpty);
+    await close(t);
+  });
+  testWidgets(
+    'Autonomous confirmation can be declined before saving or charging',
+    (t) async {
+      final client = FakeApps()..advanced = true;
+      await show(t, client);
+      await tap(t, find.text('Autonomous Build'));
+      await t.enterText(
+        find.widgetWithText(TextField, 'Your app idea'),
+        'Create my travel planner',
+      );
+      await tapWhileBusy(t, find.text('Build my app · 1 credit'));
+      await tap(t, find.text('Cancel'));
+      expect(client.creates, isEmpty);
+      expect(client.builds, isEmpty);
+      await close(t);
+    },
+  );
+  testWidgets(
+    'Advanced project offers mobile and data tools and keeps the mode on maintenance',
+    (t) async {
+      final p = project()..['spec'] = {...spec(), 'buildMode': 'professional'};
+      final client = FakeApps()
+        ..advanced = true
+        ..rows = [p];
+      await show(t, client, width: 360);
+      await open(t);
+      expect(find.text('Mobile release kit'), findsOneWidget);
+      expect(find.text('Live data & connections'), findsOneWidget);
+      await t.enterText(
+        find.widgetWithText(TextField, 'Ask for a change'),
+        'Add a status field',
+      );
+      await tap(t, find.text('Build new version · 1 credit'));
+      expect(client.builds.single['mode'], 'professional');
+      await close(t);
+    },
+  );
+  test(
+    'Reference upload sends one consented file and typed brief without the local filename',
+    () async {
+      final key = appRequestKey();
+      final client = AppStudioClient(
+        backendBaseUrl: 'https://fixture.test',
+        headersBuilder: () => {'Authorization': 'Bearer user'},
+        client: MockClient((req) async {
+          expect(
+            req.headers['content-type'],
+            startsWith('multipart/form-data'),
+          );
+          expect(req.body, contains('"referenceConsent":true'));
+          expect(req.body, contains('name="reference"'));
+          expect(req.body, isNot(contains('private-name')));
+          return http.Response(
+            jsonEncode({
+              'run': {'id': key, 'projectId': id, 'state': 'running'},
+            }),
+            202,
+          );
+        }),
+      )..advanced = true;
+      await client.build(id, {
+        'request_key': key,
+        'version': 1,
+        'referenceConsent': true,
+        'consent': true,
+        '_reference': StudioReference(
+          'private-name',
+          Uint8List.fromList([1, 2, 3]),
+          true,
+        ),
+      });
+      client.dispose();
+    },
+  );
+  test(
+    'Source field allowlists discard account identifiers and convert bookkeeping cents',
+    () {
+      expect(
+        studioSourceValues('Bookkeeping', {
+          'amount_cents': '1250',
+          'purpose': 'Supplies',
+          'id': 'hidden',
+        }),
+        {'amount': '12.50', 'purpose': 'Supplies'},
+      );
+      expect(
+        studioSourceValues('Inventory', {
+          'data': {'name': 'Meter', 'sku': 'X', 'private': 'hidden'},
+        }),
+        {'name': 'Meter', 'sku': 'X'},
+      );
+      expect(studioSourceValues('CRM', {'name': 'A', 'user_id': 'hidden'}), {
+        'name': 'A',
+      });
+      expect(
+        studioSourceValues('2MEETU', {
+          'url': 'https://fixture.test/book/event1',
+          'owner_id': 'hidden',
+        }),
+        {'url': 'https://fixture.test/book/event1'},
+      );
+    },
+  );
+  testWidgets('Review an import before saving it to the active project', (
+    t,
+  ) async {
+    final client = DataFixture();
+    await t.pumpWidget(
+      MaterialApp(
+        home: StudioDataScreen(client: client, project: project()),
+      ),
+    );
+    await t.pumpAndSettle();
+    await tap(t, find.text('Import from KORLIX ▾'));
+    await tapWhileBusy(t, find.text('CRM'));
+    await tapWhileBusy(t, find.text('Anne'));
+    expect(client.rows, isEmpty);
+    await tap(t, find.text('Save record'));
+    expect(client.rows.single['fields'], {'name': 'Anne'});
+    expect(find.text('Anne'), findsOneWidget);
+    await close(t);
+    client.dispose();
+  });
   testWidgets('optional App Studio screen captures', (t) async {
     final dir = Platform.environment['APP_CAPTURE_DIR'];
     if (dir == null) return;
     for (final w in [390.0, 1440.0]) {
-      final c = FakeApps()..rows = [project()];
+      final c = FakeApps()
+        ..advanced = true
+        ..rows = [project()];
       await show(
         t,
         c,
@@ -603,4 +776,33 @@ void main() {
       await close(t);
     }
   });
+}
+
+class DataFixture extends FakeApps {
+  @override
+  Future<Map<String, dynamic>> connections(
+    String id, [
+    Map<String, dynamic>? save,
+  ]) async => {'version': 0, 'shared': false};
+  @override
+  Future<List<Map<String, dynamic>>> source(
+    String type, {
+    String? business,
+  }) async => [
+    {'name': 'Anne', 'phone': 'hidden'},
+  ];
+  @override
+  Future<Map<String, dynamic>> records(String id, String section) async => {
+    'design': 1,
+    'rows': rows,
+  };
+  @override
+  Future<Map<String, dynamic>> putRecord(
+    String id,
+    String section,
+    Map<String, dynamic> body,
+  ) async {
+    rows.add(body);
+    return body;
+  }
 }
