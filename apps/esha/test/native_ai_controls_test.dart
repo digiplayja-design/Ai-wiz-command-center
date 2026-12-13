@@ -38,6 +38,7 @@ class AiFixture {
   late final KorlixApi api;
   String account = accountA;
   bool failConsult = false;
+  int? rejection;
   int reportStatus = 202;
   Json reportResponse = {'ok': true, 'reportId': 'korlix_report_test-receipt'};
   final List<Json> questions = [], reports = [];
@@ -76,6 +77,9 @@ class AiFixture {
         if (request.url.path == '/api/esha/consult') {
           final body = object(jsonDecode(request.body));
           questions.add(body);
+          if (rejection != null) {
+            return reply({'code': 'consultation_input_too_long'}, rejection!);
+          }
           if (failConsult) {
             return reply({
               'error': 'Response unavailable',
@@ -122,6 +126,20 @@ Future<void> settle() async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('an oversized request does not permanently block chat', () async {
+    final f = AiFixture()..rejection = 413;
+    await f.start();
+    addTearDown(f.close);
+    f.controller.setAiSharingConsent(true);
+    await f.controller.ask('Try my edit.');
+    expect(f.controller.hasPendingQuestion, isFalse);
+    expect(f.controller.chatError, contains('shorter'));
+    f.rejection = null;
+    await f.controller.ask('Gloss?');
+    expect(f.questions, hasLength(2));
+    expect(f.controller.chat.last.role, 'assistant');
+  });
 
   test('live AI requires explicit account consent and optional preferences stay excluded', () async {
     final f = AiFixture();

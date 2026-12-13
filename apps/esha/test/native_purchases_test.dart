@@ -224,6 +224,23 @@ Future<void> settle() async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('a newly active membership stops a pending checkout', () async {
+    final f = BillingFixture();
+    await f.start();
+    addTearDown(f.close);
+    final prepared = Completer<http.Response>();
+    f.prepareResponse = () => prepared.future;
+    final purchase = f.billing.purchase();
+    await settle();
+    f.active = true;
+    await f.billing.refresh();
+    prepared.complete(f.reply(f.prepared));
+    await purchase;
+    expect(f.billing.hasAppAccess, isTrue);
+    expect(f.store.checkout, isNull);
+    expect(f.billing.busy, isFalse);
+  });
+
   test('public allowances are shown before membership and must be valid before checkout', () async {
     final f = BillingFixture();
     await f.start();

@@ -36,8 +36,37 @@ Future<EshaController> _controller(
   )..initializing = false;
 }
 
+class _SlowDevice extends MemoryStore {
+  final device = Completer<String?>();
+  @override
+  Future<String?> read(String key) => device.future;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('signing out during device setup cancels the earlier login', () async {
+    final delayed = _SlowDevice();
+    var requests = 0;
+    final api = KorlixApi(
+      config: fixtureConfig(),
+      secureStorage: MemoryStore(),
+      localStorage: delayed,
+      platform: 'ios',
+      client: MockClient((request) async {
+        requests++;
+        return _response(authPayload(accountA));
+      }),
+    );
+    addTearDown(api.dispose);
+    final signingIn = api.signIn('a@example.test', 'fixture');
+    final result = expectLater(signingIn, throwsA(isA<EshaException>()));
+    await api.signOut();
+    delayed.device.complete(null);
+    await result;
+    expect(requests, 0);
+    expect(api.session, isNull);
+  });
 
   for (final signup in [false, true]) {
     test(

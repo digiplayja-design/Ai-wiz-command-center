@@ -25,6 +25,68 @@ Future<void> settle() async {
 }
 
 void main() {
+  test('a restarted offline draft cannot overwrite a newer account', () async {
+    final store = MemoryStore();
+    var writes = 0;
+    final gateway = Gateway()
+      ..save = (value, version) async {
+        writes++;
+        throw const EshaException('NETWORK_ERROR', 'Offline');
+      };
+    final first = VanitySync(gateway: gateway, storage: store);
+    await first.attach(accountA);
+    first.update(Vanity(favorites: ['mine']));
+    await settle();
+    first.dispose();
+    gateway.load = () async => VanityRecord(Vanity(owned: ['new']), 2);
+    final sync = VanitySync(gateway: gateway, storage: store);
+    addTearDown(sync.dispose);
+    await sync.attach(accountA);
+    expect(sync.status, SyncState.conflict);
+    sync.update(sync.value.copyWith(favorites: ['still mine']));
+    await sync.retry();
+    expect(writes, 1);
+    expect(sync.status, SyncState.conflict);
+    expect(sync.value.favorites, ['still mine']);
+    await sync.loadAccountVersion();
+    expect(sync.value.owned, ['new']);
+    expect(sync.dirty, isFalse);
+  });
+
+  test('late sync results cannot roll back a confirmed newer edit', () async {
+    final gateway = Gateway();
+    final sync = VanitySync(gateway: gateway, storage: MemoryStore());
+    addTearDown(sync.dispose);
+    await sync.attach(accountA);
+    final late = Completer<VanityRecord>();
+    gateway.load = () => late.future;
+    final retry = sync.retry();
+    await settle();
+    sync.update(Vanity(owned: ['latest']));
+    await settle();
+    late.complete(VanityRecord(Vanity(), 1));
+    await retry;
+    await settle();
+    expect(sync.value.owned, ['latest']);
+    expect(sync.confirmedVersion, 2);
+    expect(sync.dirty, isFalse);
+  });
+
+  test('server key ordering does not create a false vanity conflict', () {
+    Vanity saved(Json item) => Vanity(
+      routines: [
+        SavedRoutine.fromJson({
+          'id': 'edit',
+          'items': [item],
+        }),
+      ],
+    );
+    final first = saved({'name': 'Gloss', 'id': 'gloss'});
+    final second = saved({'id': 'gloss', 'name': 'Gloss'});
+    expect(first.sameAs(second), isTrue);
+    expect(first.sameAs(saved({'id': 'gloss', 'name': 'Lipstick'})), isFalse);
+  });
+
   test('late account A load cannot populate guest or account B', () async {
     final delayed = Completer<VanityRecord>();
     final gateway = Gateway()..load = () => delayed.future;

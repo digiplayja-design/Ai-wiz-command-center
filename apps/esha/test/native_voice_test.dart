@@ -93,6 +93,7 @@ class FakeVoiceGateway implements VoiceGateway {
   String? unavailabilityReason;
   Object? createFailure, statusFailure;
   Completer<VoiceSessionStatus>? pendingCreate;
+  Completer<VoiceSessionStatus>? pendingStatus;
   VoiceUsage allowance = voiceUsage();
   VoiceUsage? historicalAllowance;
   String? lastId;
@@ -141,6 +142,7 @@ class FakeVoiceGateway implements VoiceGateway {
   Future<VoiceSessionStatus> status(String requestId) async {
     checks++;
     checkedIds.add(requestId);
+    if (pendingStatus != null) return pendingStatus!.future;
     if (statusFailure != null) throw statusFailure!;
     return result(requestId);
   }
@@ -263,6 +265,24 @@ void main() {
     addTearDown(f.close);
     return f;
   }
+
+  test('a late failed poll cannot stop the next voice call', () async {
+    final f = await fixture();
+    await f.begin();
+    final poll = Completer<VoiceSessionStatus>();
+    f.gateway.pendingStatus = poll;
+    final checking = f.voice.reconcile();
+    await flush();
+    f.gateway.pendingStatus = null;
+    await f.voice.pause();
+    await f.begin();
+    expect(f.voice.active, isTrue);
+    poll.completeError(StateError('Old connection dropped'));
+    await checking;
+    expect(f.voice.active, isTrue);
+    expect(f.audios.last.closed, isFalse);
+    expect(f.gateway.stops, ['paused']);
+  });
 
   test('absent consent, unavailable voice and lost membership never open microphone or create a session', () async {
     final f = await fixture();
