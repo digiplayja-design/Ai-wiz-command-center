@@ -309,7 +309,7 @@ class _AppPortalScreenState extends State<AppPortalScreen> {
     if (!await _confirm(
       'Invite ${portalRole(_role).toLowerCase()}?',
       '$email can join using this invitation after verifying that email in KORLIX. '
-          '${_role == 'staff' ? 'Staff can view all portal requests, reply and change their status.' : 'Customers can see only their own requests, replies and files.'} '
+          '${_role == 'staff' ? 'Staff can view all portal requests, reply and change their status. They can edit shared collections when enabled.' : 'Customers can see only their own requests, replies and files.'} '
           'You will receive a link to share. No email is sent automatically.',
       'Create invitation',
     )) {
@@ -694,7 +694,7 @@ class _AppPortalScreenState extends State<AppPortalScreen> {
               const Padding(
                 padding: EdgeInsets.only(bottom: 16),
                 child: Text(
-                  'Customers leave the portal to pay through your provider. KORLIX does not collect payments or confirm whether a request has been paid.',
+                  'This link opens your external provider and takes priority over Studio Stripe Checkout. External payment status is managed by your provider.',
                 ),
               ),
             ],
@@ -714,7 +714,7 @@ class _AppPortalScreenState extends State<AppPortalScreen> {
             'Customers submit requests and see only their own information.',
           ),
           _check(
-            'Staff can work across requests, reply, attach files and update status.',
+            'Staff can work across requests, reply, attach files and update status. They can also edit live records when you enable staff sharing.',
           ),
           _check(
             'Invitations require the intended person’s verified KORLIX email.',

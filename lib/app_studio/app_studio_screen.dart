@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../bookkeeping/bookkeeping_file_save.dart';
 import 'app_studio_client.dart';
 import 'app_preview.dart';
+import 'studio_builder.dart';
+import 'studio_data.dart';
 import 'app_portal_screen.dart';
 
 typedef AppFileSaver = Future<void> Function(Uint8List, String, String, Rect);
@@ -100,6 +102,176 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
       _dialog = false,
       _allowPop = false,
       _polling = false;
+  String _createMode = 'quick', _mode = 'quick';
+  StudioReference? _createFile, _file;
+  bool get _cloud => hasSpec && appMap(_project!['spec'])['buildMode'] != null;
+  Future<void> _dictate(bool create) async {
+    _dialog = true;
+    final controller = create ? _idea : _change;
+    try {
+      final value = await showDialog<String>(
+        context: context,
+        builder: (_) =>
+            RiciBrief(initial: controller.text, editing: !create && hasSpec),
+      );
+      if (!mounted || _locked || value == null) return;
+      setState(() => controller.text = value);
+    } finally {
+      _dialog = false;
+    }
+  }
+
+  Widget _choices(bool create) => StudioBuilder(
+    mode: create ? _createMode : _mode,
+    reference: create ? _createFile : _file,
+    enabled:
+        !blocked && (create ? _pendingCreate == null : _pendingBuild == null),
+    advanced: widget.client.advanced,
+    onMode: (v) => setState(() {
+      if (create) {
+        _createMode = v;
+      } else {
+        _mode = v;
+      }
+    }),
+    onReference: (v) {
+      if (!mounted || blocked) return;
+      setState(() {
+        if (create) {
+          _createFile = v;
+        } else {
+          _file = v;
+        }
+      });
+    },
+    onVoice: () => _dictate(create),
+  );
+  Future<bool> _approve(String mode, StudioReference? file) async {
+    if (!await _consent() || !mounted || _locked) return false;
+    if (mode != 'autonomous' && file == null) return true;
+    final parts = [
+      if (file != null)
+        'Send the selected reference to OpenAI to guide this design. Use material you have permission to share and remove private details.',
+      if (file?.video == true)
+        'KORLIX requests video deletion after processing. The upload expires within ${mode == 'autonomous' ? '25 hours.' : 'one hour.'}',
+      if (mode == 'autonomous')
+        'OpenAI stores this background request while Rici works for up to 24 hours. KORLIX requests deletion when finished. You can leave and return through My projects.',
+      'This build uses one credit. It cannot publish your app or activate payments.',
+    ];
+    return _confirm(
+      'Start ${buildChoices[mode]!.$1}?',
+      parts.join('\n\n'),
+      'Start build',
+    );
+  }
+
+  Future<void> _cancelBuild() async {
+    final id = _run?['id'];
+    if (id == null ||
+        !await _confirm(
+          'Cancel this build?',
+          'Your saved version will stay in place. Cancelling a running build returns its credit.',
+          'Cancel build',
+        ) ||
+        !mounted ||
+        _locked) {
+      return;
+    }
+    await _work(() async {
+      await widget.client.cancelRun(id);
+      if (!mounted || _locked) return;
+      await _open(_project!['id'], navigate: false);
+    });
+  }
+
+  Widget _progress() {
+    final stage = _run?['stage'];
+    const labels = {
+      'reading': 'Reading your reference',
+      'planning': 'Planning the app',
+      'building': 'Building in the background',
+      'designing': 'Designing your app',
+      'testing': 'Testing the preview',
+      'repairing': 'Repairing and retesting',
+      'saving': 'Saving a new version',
+    };
+    if (running) {
+      if (_run?['cancellable'] != true) {
+        return _banner(
+          'KORLIX is designing your next version. This can take a few minutes. Your project is saved, so you can leave and return.',
+          false,
+        );
+      }
+      return _card(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              labels[stage] ?? 'Preparing your build',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+            const LinearProgressIndicator(),
+            const SizedBox(height: 12),
+            const Text(
+              'Your project is saved. Return through My projects to check progress.',
+            ),
+            TextButton(
+              onPressed: _busy ? null : _cancelBuild,
+              child: const Text('Cancel build'),
+            ),
+          ],
+        ),
+      );
+    }
+    final checks = _run?['checks'] as List? ?? [];
+    if (checks.isEmpty || _run?['version'] != _project?['version']) {
+      return const SizedBox.shrink();
+    }
+    final count = _run?['repairs'] ?? 0;
+    final label = count == 1 ? '1 repair' : '$count repairs';
+    return ExpansionTile(
+      leading: const Icon(Icons.verified_outlined),
+      title: Text('Preview checks passed · $label'),
+      children: [
+        for (final check in checks)
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.check_rounded),
+            title: Text('$check'),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _mobile() => _work(() async {
+    final id = _project!['id'], version = _project!['version'];
+    final bytes = await widget.client.release(id, version);
+    if (!mounted || _locked) return;
+    final size = MediaQuery.sizeOf(context);
+    await widget.saveFile(
+      Uint8List.fromList(bytes),
+      'KORLIX-Mobile-$id-v$version.zip',
+      'application/zip',
+      Rect.fromLTWH(size.width / 2, size.height / 2, 1, 1),
+    );
+    if (mounted && !_locked) {
+      setState(
+        () => _notice =
+            'The mobile kit includes on-device app source, icons, a screenshot tool and store drafts. Follow README.md to build and sign. No private records are exported.',
+      );
+    }
+  });
+  Future<void> _live() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            StudioDataScreen(client: widget.client, project: _project!),
+      ),
+    );
+  }
+
   Timer? _timer;
   ColorScheme get colors => Theme.of(context).colorScheme;
   bool get running => _run?['state'] == 'running';
@@ -129,6 +301,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
     if (_dialog) Navigator.of(context).pop();
     setState(() {
       _locked = true;
+      _createFile = _file = null;
       _project = null;
       _run = null;
       _preview = null;
@@ -167,6 +340,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
     _run = d['run'] == null ? null : appMap(d['run']);
     _preview = d['previewHtml'] as String?;
     final s = appMap(_project!['spec']);
+    _mode = (running ? appMap(_run)['mode'] : s['buildMode']) ?? 'quick';
     _name.text = s['name']?.toString() ?? _project!['name'].toString();
     _accent = s['accent']?.toString() ?? '#176BCA';
     _appTheme = s['theme']?.toString() ?? 'light';
@@ -179,6 +353,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
     final switching = navigate && _project?['id'] != id;
     if (switching &&
         (_change.text.trim().isNotEmpty ||
+            _file != null ||
             _pendingBuild != null ||
             _pendingStyle != null) &&
         !await _confirm(
@@ -192,6 +367,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
     if (!mounted || _locked) return;
     setState(() {
       if (switching) {
+        _file = null;
         _change.clear();
         _pendingBuild = null;
         _pendingStyle = null;
@@ -262,7 +438,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
-        content: Text(body),
+        content: SingleChildScrollView(child: Text(body)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -291,6 +467,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
   Future<void> _create({String? starter, bool build = false}) async {
     if (_pendingCreate == null &&
         _idea.text.trim().length < 10 &&
+        !(build && _createFile != null) &&
         starter == null) {
       setState(
         () => _error =
@@ -302,7 +479,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
         ? build
         : _pendingCreateWantsBuild;
     await _work(() async {
-      if (wantsBuild && !await _consent()) return;
+      if (wantsBuild && !await _approve(_createMode, _createFile)) return;
       if (!mounted || _locked) return;
       final selected = starter == null
           ? null
@@ -311,7 +488,11 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
           _pendingCreate ??
           {
             'request_key': appRequestKey(),
-            'idea': selected?['idea'] ?? _idea.text.trim(),
+            'idea':
+                selected?['idea'] ??
+                (_idea.text.trim().isEmpty && wantsBuild
+                    ? 'Create an app from the attached reference.'
+                    : _idea.text.trim()),
             'audience': _audience.text.trim(),
             'style': _design,
             'template': starter,
@@ -330,6 +511,17 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
       _idea.clear();
       _audience.clear();
       await _open(p['id'] as String);
+      if (mounted &&
+          !_locked &&
+          starter == null &&
+          _project?['id'] == p['id']) {
+        setState(() {
+          _mode = _createMode;
+          _file = _createFile;
+          _createFile = null;
+          _createMode = 'quick';
+        });
+      }
       await _load();
       if (wantsBuild && mounted && !_locked && _project?['id'] == p['id']) {
         await _startBuild(message: 'Build the app described in my saved idea.');
@@ -344,8 +536,15 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
         {
           'request_key': appRequestKey(),
           'version': _project!['version'],
-          'message': message ?? _change.text.trim(),
+          'message':
+              message ??
+              (_change.text.trim().isEmpty && _file != null
+                  ? 'Apply the reference to the existing app.'
+                  : _change.text.trim()),
           'consent': true,
+          if (_mode != 'quick') 'mode': _mode,
+          if (_mode == 'autonomous') 'backgroundConsent': true,
+          if (_file != null) ...{'referenceConsent': true, '_reference': _file},
         };
     if ((body['message'] as String).trim().isEmpty) {
       throw const AppStudioException('Describe the change you want first.');
@@ -356,6 +555,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
       if (!mounted || _locked) return;
       setState(() {
         _run = run;
+        _file = null;
         _change.clear();
         _pendingBuild = null;
         _notice = run['state'] == 'running'
@@ -379,9 +579,11 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
   }
 
   Future<void> _refine() => _work(() async {
-    if (!await _consent()) return;
+    if (!await _approve(_mode, _file) || !mounted || _locked) return;
     await _startBuild(
-      message: hasSpec ? null : 'Build the app described in my saved idea.',
+      message: hasSpec || _change.text.trim().isNotEmpty
+          ? null
+          : 'Build the app described in my saved idea.',
     );
   });
   Future<void> _style() => _work(() async {
@@ -494,6 +696,8 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
   Future<void> _leave() async {
     if (_allowPop) return;
     final dirty =
+        _file != null ||
+        _createFile != null ||
         (_view == 'create' && _idea.text.trim().isNotEmpty) ||
         _pendingCreate != null ||
         _pendingBuild != null ||
@@ -701,7 +905,21 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.auto_awesome_outlined, size: 32),
+            const Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Icon(Icons.auto_awesome_outlined, size: 24),
+                Text(
+                  'KORLIX APP STUDIO  ·  POWERED BY RICI',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 14),
             Text(
               'Your idea. Your app.\nLet’s make it real.',
@@ -712,7 +930,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
             ),
             const SizedBox(height: 12),
             const Text(
-              'Describe what you want, try a working preview, then shape it with KORLIX.',
+              'Describe it to Rici, share a sketch or add a screen recording. Try your app and ask for changes.',
             ),
             const SizedBox(height: 18),
             Wrap(
@@ -743,6 +961,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
               lines: 4,
               enabled: _pendingCreate == null,
             ),
+            _choices(true),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
               title: const Text('Add a little direction'),
@@ -1001,7 +1220,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
                 ),
                 Text(
                   hasSpec
-                      ? 'Version ${_project!['version']} · Local web prototype'
+                      ? 'Version ${_project!['version']} · ${_cloud ? buildChoices[appMap(_project!['spec'])['buildMode']]!.$1 : 'Local web prototype'}'
                       : 'Saved idea · Ready to build',
                   style: TextStyle(color: colors.onSurfaceVariant),
                 ),
@@ -1018,6 +1237,18 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
                   icon: const Icon(Icons.rocket_launch_outlined),
                   label: const Text('Customer portal'),
                 ),
+                if (_cloud) ...[
+                  FilledButton.tonalIcon(
+                    onPressed: blocked ? null : _live,
+                    icon: const Icon(Icons.storage_outlined),
+                    label: const Text('Live data & connections'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: blocked ? null : _mobile,
+                    icon: const Icon(Icons.phone_iphone),
+                    label: const Text('Mobile release kit'),
+                  ),
+                ],
                 OutlinedButton.icon(
                   onPressed: blocked || !hasSpec ? null : _export,
                   icon: const Icon(Icons.download_outlined),
@@ -1048,10 +1279,13 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
             ),
           ),
         const SizedBox(height: 20),
-        if (running)
-          _banner(
-            'KORLIX is designing your next version. This can take a few minutes. Your project is saved, so you can leave and return.',
-            false,
+        _progress(),
+        if (_cloud)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'The preview and web export use sample records. Manage private records, imports and portal connections in Live data & connections.',
+            ),
           ),
         if (width >= 1000)
           Row(
@@ -1090,7 +1324,8 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
                   ? 'Tell KORLIX what to change. Each build saves a new version.'
                   : 'Your idea is saved. Build an interactive first version.',
             ),
-            if (hasSpec)
+            _choices(false),
+            if (hasSpec || _change.text.isNotEmpty)
               _field(
                 _change,
                 'Ask for a change',

@@ -21,7 +21,15 @@ class AppStudioException implements Exception {
   String toString() => message;
 }
 
+class StudioReference {
+  const StudioReference(this.name, this.bytes, this.video);
+  final String name;
+  final Uint8List bytes;
+  final bool video;
+}
+
 class AppStudioClient {
+  bool advanced = false;
   AppStudioClient({
     required this.backendBaseUrl,
     required this.headersBuilder,
@@ -188,6 +196,7 @@ class AppStudioClient {
 
   Future<List<Map<String, dynamic>>> list() async {
     final r = await _request('GET', '');
+    advanced = (r['version'] as int? ?? 1) >= 3;
     if (r['projects'] is! List) {
       throw const AppStudioException('Your projects could not be loaded.');
     }
@@ -213,7 +222,32 @@ class AppStudioClient {
     String id,
     Map<String, dynamic> body,
   ) async {
-    final r = await _request('POST', '/projects/$id/build', body);
+    final data = Map<String, dynamic>.of(body);
+    final reference = data.remove('_reference') as StudioReference?;
+    if (!advanced &&
+        (reference != null || (body['mode'] ?? 'quick') != 'quick')) {
+      throw const AppStudioException(
+        'Refresh App Studio to check for the latest builder.',
+        409,
+      );
+    }
+    final Map<String, dynamic> r;
+    if (reference == null) {
+      r = await _request('POST', '/projects/$id/build', data);
+    } else {
+      final req = http.MultipartRequest('POST', _uri('/projects/$id/build'));
+      req.headers.addAll(headersBuilder());
+      req.headers.removeWhere((k, v) => k.toLowerCase() == 'content-type');
+      req.fields['request'] = jsonEncode(data);
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          'reference',
+          reference.bytes,
+          filename: reference.video ? 'reference.mp4' : 'sketch.image',
+        ),
+      );
+      r = _json(await _send(req));
+    }
     if (r['run'] is! Map ||
         r['run']['id'] != body['request_key'] ||
         r['run']['projectId'] != id) {
@@ -244,9 +278,67 @@ class AppStudioClient {
     }
   }
 
-  Future<List<int>> export(String id) async {
-    final r = http.Request('GET', _uri('/projects/$id/export'))
+  Future<Map<String, dynamic>> cancelRun(String id) =>
+      _request('POST', '/runs/$id/cancel', {'confirmed': true});
+  Future<Map<String, dynamic>> connections(
+    String id, [
+    Map<String, dynamic>? save,
+  ]) =>
+      _request(save == null ? 'GET' : 'PUT', '/projects/$id/connections', save);
+  Future<Map<String, dynamic>> records(String id, String section) =>
+      _request('GET', '/projects/$id/records/$section');
+  Future<Map<String, dynamic>> putRecord(
+    String id,
+    String section,
+    Map<String, dynamic> body,
+  ) => _request('POST', '/projects/$id/records/$section', body);
+  Future<Map<String, dynamic>> removeRecord(
+    String id,
+    String section,
+    String row,
+    int design,
+    int version,
+  ) => _request('DELETE', '/projects/$id/records/$section/$row', {
+    'design': design,
+    'version': version,
+    'confirmed': true,
+  });
+  Future<List<Map<String, dynamic>>> source(
+    String type, {
+    String? business,
+  }) async {
+    final month = DateTime.now().toIso8601String().substring(0, 7);
+    final (path, key) = switch (type) {
+      'CRM' => ('contacts', 'contacts'),
+      'Inventory' => ('inventory/search', 'items'),
+      '2MEETU' => ('scheduling', 'events'),
+      'Bookkeeping' when business == null => (
+        'bookkeeping/businesses',
+        'businesses',
+      ),
+      'Bookkeeping' when RegExp(r'^[a-fA-F0-9-]{36}$').hasMatch(business!) => (
+        'bookkeeping/businesses/$business/overview?month=$month',
+        'entries',
+      ),
+      _ => throw const AppStudioException('Choose a valid KORLIX source.'),
+    };
+    final req = http.Request('GET', _uri('').resolve('/api/$path'))
       ..headers.addAll(headersBuilder());
+    final data = _json(await _send(req));
+    if (data[key] is! List) {
+      throw const AppStudioException('This source could not be opened.');
+    }
+    return (data[key] as List)
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+  }
+
+  Future<List<int>> release(String id, int version) =>
+      _zip('/projects/$id/release?version=$version');
+  Future<List<int>> export(String id) => _zip('/projects/$id/export');
+  Future<List<int>> _zip(String path) async {
+    final r = http.Request('GET', _uri(path))..headers.addAll(headersBuilder());
     final response = await _send(r), b = response.bodyBytes;
     if (!response.headers['content-type'].toString().contains(
           'application/zip',
