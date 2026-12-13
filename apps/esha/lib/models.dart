@@ -330,8 +330,24 @@ class Vanity {
     'beautyProfile': beautyProfile.toJson(),
     'studio': studio.toJson(includeId: false),
   };
-  bool sameAs(Vanity other) =>
-      jsonEncode(toJson()) == jsonEncode(other.toJson());
+  bool sameAs(Vanity other) => _sameJson(toJson(), other.toJson());
+}
+
+// JSON objects can return from cloud storage in a different key order.
+// Array order still matters for saved routines, products and looks.
+bool _sameJson(Object? a, Object? b) {
+  if (a is Map && b is Map) {
+    return a.length == b.length &&
+        a.keys.every((key) => b.containsKey(key) && _sameJson(a[key], b[key]));
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_sameJson(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
 }
 
 class Goal {

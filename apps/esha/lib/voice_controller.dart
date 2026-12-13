@@ -415,7 +415,9 @@ class EshaVoiceController extends ChangeNotifier {
       _schedulePoll();
       _notify();
     } catch (_) {
-      await stop(reason: 'transport_error');
+      if (!_disposed && epoch == _epoch && api.isOwner(owner)) {
+        await stop(reason: 'transport_error');
+      }
     } finally {
       _enabling = false;
     }
@@ -493,11 +495,21 @@ class EshaVoiceController extends ChangeNotifier {
         _closing != null) {
       return;
     }
-    final owner = api.owner();
+    final owner = api.owner(), epoch = _epoch;
+    bool current() =>
+        !_disposed &&
+        epoch == _epoch &&
+        api.isOwner(owner) &&
+        _pendingId == id &&
+        _closing == null;
     try {
       final result = await gateway.status(id);
-      if (!api.isOwner(owner) || _disposed || _pendingId != id) return;
+      if (!current() || result.requestId != id) return;
       await _applyStatus(result, owner);
+      if (!current()) {
+        _notify();
+        return;
+      }
       if (!result.finalized && _audio == null) {
         // An idempotent stop also reattaches the server's watcher after a
         // backend restart, including durable closing/uncertain sessions.
@@ -507,7 +519,8 @@ class EshaVoiceController extends ChangeNotifier {
         await stop(reason: 'transport_error');
       }
     } catch (_) {
-      if (!api.isOwner(owner) || _disposed) return;
+      // A timeout from an earlier call must not close a new microphone.
+      if (!current()) return;
       if (_audio != null) {
         await stop(reason: 'transport_error');
       } else {
@@ -554,9 +567,10 @@ class EshaVoiceController extends ChangeNotifier {
     _pollTimer?.cancel();
     if (_disposed || !_foreground || !hasPendingSession) return;
     if (_audio == null && _pendingPolls++ >= 12) return;
+    final epoch = _epoch;
     _pollTimer = Timer(Duration(seconds: _audio == null ? 5 : 10), () async {
       await reconcile();
-      _schedulePoll();
+      if (epoch == _epoch) _schedulePoll();
     });
   }
 

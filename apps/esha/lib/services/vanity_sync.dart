@@ -20,6 +20,8 @@ class VanitySync extends ChangeNotifier {
   String? _userId;
   int _epoch = 0, _version = 0, _revision = 0;
   bool _dirty = false, _disposed = false;
+  bool _checking = false;
+  bool get checking => _checking;
   Vanity? _attempted;
   Future<void>? _saving;
   Future<void> _localWrites = Future.value();
@@ -46,10 +48,14 @@ class VanitySync extends ChangeNotifier {
     _attempted = null;
     _saving = null;
     status = SyncState.loading;
+    _checking = false;
     message = null;
     _notify();
     Json draft = {};
     try {
+      // A quick sign-out and sign-in can overlap a queued local save.
+      await _localWrites;
+      if (!_current(epoch, userId)) return;
       final stored = await storage.read(_key(userId));
       if (stored != null) draft = object(jsonDecode(stored));
     } catch (_) {
@@ -68,46 +74,20 @@ class VanitySync extends ChangeNotifier {
       _notify();
       return;
     }
-    try {
-      final record = await gateway.loadVanity();
-      if (!_current(epoch, userId)) return;
-      _version = record.version;
-      value = record.state ?? Vanity();
-      if (draft['dirty'] == true && draft['state'] is Map) {
-        final local = Vanity.fromJson(object(draft['state']));
-        if (record.state?.sameAs(local) == true) {
-          value = local;
-        } else if (draft['version'] == record.version) {
-          value = local;
-          _dirty = true;
-        } else {
-          value = local;
-          _dirty = true;
-          status = SyncState.conflict;
-          message = 'A newer account collection is available. Your local draft is retained. Review and load the account version to continue syncing.';
-          _notify();
-          return;
-        }
-      }
-      status = SyncState.saved;
-      await _persist();
-      if (!_current(epoch, userId)) return;
-      _notify();
-      if (_dirty) unawaited(_drain());
-    } catch (error) {
-      if (!_current(epoch, userId)) return;
-      // Only this same account's local draft is ever available while offline.
+    // The version belongs to the draft. Advancing it before the two copies
+    // agree lets Retry overwrite edits made on a second device.
+    if (draft['state'] is Map) {
       try {
-        if (draft['state'] is Map) {
-          value = Vanity.fromJson(object(draft['state']));
-        }
-      } catch (_) {}
-      _version = draft['version'] is int ? draft['version'] as int : 0;
-      _dirty = draft['dirty'] == true;
-      status = SyncState.offline;
-      message = 'Your account collection could not be loaded. Local changes stay on this device until a safe retry.';
-      _notify();
+        value = Vanity.fromJson(object(draft['state']));
+        _dirty = draft['dirty'] == true;
+        final base = draft['version'];
+        _version = base is int && base >= 0 ? base : -1;
+      } catch (_) {
+        // Never upload an empty collection on behalf of an unreadable draft.
+        _version = -1;
+      }
     }
+    await _reload(epoch, userId);
   }
 
   void update(Vanity next) {
@@ -117,17 +97,9 @@ class VanitySync extends ChangeNotifier {
     ); // Enforce schema and byte limits at the boundary.
     value = next;
     _revision++;
-    _dirty = true;
-    unawaited(
-      _persist().catchError((Object _) {
-        message = 'Local storage could not save this change. Keep the app open and retry sync.';
-        _notify();
-      }),
-    );
-    if (_userId == null) {
-      status = SyncState.local;
-      _dirty = false;
-    }
+    _dirty = _userId != null;
+    if (!_dirty) status = SyncState.local;
+    unawaited(_persist());
     _notify();
     if (_userId != null &&
         ![
@@ -140,23 +112,29 @@ class VanitySync extends ChangeNotifier {
   }
 
   Future<void> _persist() {
-    final key = _key(_userId);
+    final epoch = _epoch, user = _userId, key = _key(_userId);
     final payload = jsonEncode({
       'state': value.toJson(),
       'version': _version,
       'dirty': _dirty,
     });
-    final operation = _localWrites
-        .catchError((Object _) {})
-        .then((_) => storage.write(key, payload));
-    _localWrites = operation;
-    return operation;
+    // A local cache failure must not roll back a confirmed cloud read/write.
+    _localWrites = _localWrites.then((_) async {
+      try {
+        await storage.write(key, payload);
+      } catch (_) {
+        if (!_current(epoch, user)) return;
+        message = 'This device could not save a local copy. Keep Esha open until your changes sync.';
+        _notify();
+      }
+    });
+    return _localWrites;
   }
 
   Future<void> _drain() async {
     if (_saving != null) return _saving;
     final epoch = _epoch, user = _userId;
-    if (user == null) return;
+    if (user == null || _checking || !_dirty) return;
     final operation = () async {
       while (_current(epoch, user) &&
           _dirty &&
@@ -178,7 +156,7 @@ class VanitySync extends ChangeNotifier {
           _version = confirmed.version;
           _attempted = null;
           if (_revision == revision) _dirty = false;
-          status = SyncState.saved;
+          status = _dirty ? SyncState.saving : SyncState.saved;
           await _persist();
           if (!_current(epoch, user)) return;
         } catch (error) {
@@ -195,10 +173,8 @@ class VanitySync extends ChangeNotifier {
               ? SyncState.uncertain
               : SyncState.offline;
           message = e.message;
-          try {
-            await _persist();
-          } catch (_) {}
-          _notify();
+          await _persist();
+          if (_current(epoch, user)) _notify();
           return;
         }
         _notify();
@@ -212,73 +188,63 @@ class VanitySync extends ChangeNotifier {
     }
   }
 
-  Future<void> retry() async {
-    if (_userId == null) {
-      await _persist();
-      return;
-    }
-    final epoch = _epoch, user = _userId;
-    if (_saving != null) await _saving;
-    if (!_current(epoch, user)) return;
-    try {
-      final record = await gateway.loadVanity();
-      if (!_current(epoch, user)) return;
-      if (record.state?.sameAs(value) == true) {
-        _version = record.version;
-        _dirty = false;
-        _attempted = null;
-      } else if (_attempted != null &&
-          record.state?.sameAs(_attempted!) == true) {
-        _version = record.version;
-        _attempted = null;
-      } else if (record.version != _version && _dirty) {
-        status = SyncState.conflict;
-        message = 'Your account collection changed. Your local draft is retained; load the account version to resolve this conflict.';
-        _notify();
-        return;
-      } else if (!_dirty) {
-        value = record.state ?? Vanity();
-        _version = record.version;
-      }
-      status = SyncState.saved;
-      message = null;
-      await _persist();
-      if (!_current(epoch, user)) return;
-      _notify();
-      await _drain();
-    } catch (error) {
-      if (!_current(epoch, user)) return;
-      status = SyncState.offline;
-      message = 'Sync could not be confirmed. Your local draft is retained.';
-      _notify();
-    }
-  }
+  Future<void> retry() => _requestReload(replace: false);
 
   /// Call only after the user explicitly chooses the remote account version.
-  Future<void> loadAccountVersion() async {
-    if (_userId == null) return;
+  Future<void> loadAccountVersion() => _requestReload(replace: true);
+
+  Future<void> _requestReload({required bool replace}) async {
+    if (_disposed || _checking || !canEdit) return;
     final epoch = _epoch, user = _userId;
-    if (_saving != null) await _saving;
-    if (!_current(epoch, user)) return;
-    status = SyncState.loading;
+    if (user == null) {
+      if (!replace) await _persist();
+      return;
+    }
+    await _reload(epoch, user, replace: replace);
+  }
+
+  Future<void> _reload(int epoch, String user, {bool replace = false}) async {
+    _checking = true;
+    final revision = _revision;
+    if (replace) status = SyncState.loading;
     _notify();
     try {
+      if (_saving != null) await _saving;
+      if (!_current(epoch, user)) return;
+      if (replace) status = SyncState.loading;
       final record = await gateway.loadVanity();
       if (!_current(epoch, user)) return;
-      value = record.state ?? Vanity();
+      final remote = record.state ?? Vanity();
+      if ((replace && revision == _revision) ||
+          !_dirty ||
+          remote.sameAs(value)) {
+        value = remote;
+        _dirty = false;
+      } else if (record.version != _version &&
+          (_attempted == null || !remote.sameAs(_attempted!))) {
+        // If a write reached the cloud but its response was lost, the
+        // matching attempted snapshot is a safe base for subsequent edits.
+        status = SyncState.conflict;
+        message = 'Your account collection changed on another device. Your draft is safe here. Loading the account version replaces this draft.';
+        return;
+      }
       _version = record.version;
-      _revision++;
-      _dirty = false;
       _attempted = null;
-      status = SyncState.saved;
+      status = _dirty ? SyncState.saving : SyncState.saved;
       message = null;
       await _persist();
     } catch (_) {
       if (!_current(epoch, user)) return;
       status = SyncState.offline;
-      message = 'The account version could not be loaded. Your local draft is retained.';
+      message = 'Sync could not be confirmed. Your local draft is retained.';
+      return;
+    } finally {
+      if (_current(epoch, user)) {
+        _checking = false;
+        _notify();
+      }
     }
-    if (_current(epoch, user)) _notify();
+    if (_current(epoch, user) && _dirty) await _drain();
   }
 
   @override

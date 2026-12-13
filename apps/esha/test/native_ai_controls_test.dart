@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:esha_by_korlix/app_controller.dart';
 import 'package:esha_by_korlix/models.dart';
@@ -89,6 +90,7 @@ class AiFixture {
           return reply({
             'requestId': body['requestId'],
             'answer': 'Try a soft satin lip with a light gloss.',
+            'productIds': ['elf-soft-glam', 'unknown', 'elf-soft-glam'],
             'usage': {'configured': true, 'limit': 20, 'remaining': 17},
           });
         }
@@ -139,6 +141,36 @@ void main() {
     await f.controller.ask('Gloss?');
     expect(f.questions, hasLength(2));
     expect(f.controller.chat.last.role, 'assistant');
+  });
+
+  test('discarding a retry is account-local and never resends it', () async {
+    final f = AiFixture()..failConsult = true;
+    await f.start();
+    addTearDown(f.close);
+    f.controller.setAiSharingConsent(true);
+    await f.controller.ask('Try this?');
+    f.controller.setAiSharingConsent(false);
+    expect(await f.controller.discardPendingQuestion(), isTrue);
+    expect(f.controller.hasPendingQuestion, isFalse);
+    expect(f.questions, hasLength(1));
+    await f.controller.signOut();
+    await f.controller.signIn('a@example.test', 'fixture');
+    expect(f.controller.hasPendingQuestion, isFalse);
+    expect(f.questions, hasLength(1));
+  });
+
+  test('only catalog matches are offered and new chat clears history', () async {
+    final f = AiFixture();
+    await f.start();
+    addTearDown(f.close);
+    f.controller.setAiSharingConsent(true);
+    await f.controller.ask('What goes with gloss?');
+    final answer = f.controller.chat.last;
+    expect(answer.products.single.id, 'elf-soft-glam');
+    expect(answer.toJson().keys, ['role', 'content']);
+    f.controller.clearChat();
+    await f.controller.ask('My second question');
+    expect(f.questions.last['history'], isEmpty);
   });
 
   test('live AI requires explicit account consent and optional preferences stay excluded', () async {
@@ -251,7 +283,10 @@ void main() {
       'prompt': 'Which lip finish should I try?',
       'reason': 'Unsafe advice',
       'details': 'Please review.',
-      'appVersion': '1.0.0+1',
+      'appVersion': File('pubspec.yaml')
+          .readAsLinesSync()
+          .singleWhere((line) => line.startsWith('version: '))
+          .substring(9),
       'platform': 'unsupported',
     });
     await f.controller.signOut();

@@ -499,6 +499,21 @@ class EshaPurchases extends ChangeNotifier {
     try {
       final prepared = await api.preparePurchase(selected.id);
       api.verifyOwner(snapshot);
+      // Account status and store callbacks can change during preparation.
+      // Never reopen checkout over an active or unconfirmed subscription.
+      if (_disposed) return;
+      if (hasAppAccess || awaitingApproval || hasUnverifiedPurchase) {
+        busy = false;
+        if (hasAppAccess) message = accessMessage;
+        _notify();
+        return;
+      }
+      if (!busy || !hasCurrentStatus || !catalogReady || !storeTermsVerified) {
+        throw const EshaException(
+          'STORE_NOT_READY',
+          'Membership or store terms changed. Refresh before subscribing.',
+        );
+      }
       final accountId = prepared['accountId'];
       if (prepared['canPurchase'] != true ||
           prepared['productId'] != selected.id ||
@@ -728,10 +743,13 @@ class EshaPurchases extends ChangeNotifier {
     final uri = Uri.parse(
       api.provider == 'apple' ? 'https://apps.apple.com/account/subscriptions' : 'https://play.google.com/store/account/subscriptions?sku=esha_monthly&package=com.korlixdeveloper.esha',
     );
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      error = 'Open your App Store or Google Play account to manage the Esha subscription.';
-      _notify();
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // An unavailable system app can also throw a platform exception.
     }
+    error = 'Open your App Store or Google Play account to manage the Esha subscription.';
+    _notify();
   }
 
   @override

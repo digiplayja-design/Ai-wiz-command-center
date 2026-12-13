@@ -198,8 +198,9 @@ class KorlixApi implements VanityGateway {
   };
 
   Future<AuthSession?> restoreSession() async {
-    await initializeDevice();
     final epoch = _epoch;
+    await initializeDevice();
+    if (epoch != _epoch) return null;
     final stored = await secureStorage.read(sessionKey);
     if (stored == null) return null;
     try {
@@ -230,16 +231,28 @@ class KorlixApi implements VanityGateway {
     }
   }
 
+  void _checkAuthAttempt(int epoch) {
+    if (epoch != _epoch) {
+      throw const EshaException(
+        'SESSION_CHANGED',
+        'This sign-in was canceled because the active account changed.',
+      );
+    }
+  }
+
   Future<AuthSession> signIn(String email, String password) async {
+    final attempt = _epoch;
     if (_closing != null) {
       try {
         await _closing;
       } catch (_) {}
     }
     await initializeDevice();
+    _checkAuthAttempt(attempt);
     final epoch = ++_epoch;
     _session = null;
     await _writeSession(epoch, null);
+    _checkAuthAttempt(epoch);
     if (email.trim().isEmpty || password.isEmpty) {
       throw const EshaException(
         'INVALID_INPUT',
@@ -266,6 +279,7 @@ class KorlixApi implements VanityGateway {
     required bool privacyAcknowledged,
     required bool parentPermission,
   }) async {
+    final attempt = _epoch;
     _validateEmail(email);
     if (password.trim().length < 6) {
       throw const EshaException(
@@ -309,8 +323,10 @@ class KorlixApi implements VanityGateway {
       );
     }
     await initializeDevice();
+    _checkAuthAttempt(attempt);
     final epoch = ++_epoch;
     await _writeSession(epoch, null);
+    _checkAuthAttempt(epoch);
     final result = await _request(
       'POST',
       '${config.apiOrigin}/api/auth/signup',
@@ -504,6 +520,7 @@ class KorlixApi implements VanityGateway {
   }) async {
     final snapshot = owner();
     var token = await _authorizedToken(snapshot);
+    verifyOwner(snapshot);
     var response = await _request(
       method,
       '${config.apiOrigin}$path',
@@ -513,8 +530,10 @@ class KorlixApi implements VanityGateway {
     );
     verifyOwner(snapshot);
     if (response.status == 401 && retryUnauthorized) {
-      await _refresh();
+      // A different request may already have refreshed the rejected token.
+      if (token == _session!.accessToken) await _refresh();
       token = await _authorizedToken(snapshot);
+      verifyOwner(snapshot);
       response = await _request(
         method,
         '${config.apiOrigin}$path',
@@ -584,6 +603,7 @@ class KorlixApi implements VanityGateway {
     Json? body,
   }) async {
     var token = await _authorizedToken(snapshot);
+    verifyOwner(snapshot);
     Future<_Reply> send(String value) => _request(
       method,
       '${config.supabaseUrl}/rest/v1/$path',
@@ -597,8 +617,10 @@ class KorlixApi implements VanityGateway {
     var response = await send(token);
     verifyOwner(snapshot);
     if (response.status == 401) {
-      await _refresh();
+      // A different request may already have refreshed the rejected token.
+      if (token == _session!.accessToken) await _refresh();
       token = await _authorizedToken(snapshot);
+      verifyOwner(snapshot);
       response = await send(token);
       verifyOwner(snapshot);
     }
@@ -740,7 +762,7 @@ class KorlixApi implements VanityGateway {
   void _ensureSuccess(_Reply response, {bool signIn = false}) {
     if (response.status >= 200 && response.status < 300) return;
     final data = object(response.body);
-    final code = data['code'] as String? ?? '';
+    final code = data['code'] is String ? data['code'] as String : '';
     final detail = '${data['error']} $code'.toLowerCase();
     final accountMessage = switch (code) {
       'KORLIX_ACCOUNT_EXISTS' => 'You already have a Korlix account. Sign in with that email, or use Forgot password.',
@@ -794,7 +816,8 @@ class KorlixApi implements VanityGateway {
         401,
       );
     }
-    if (detail.contains('confirm') || detail.contains('email_not_verified')) {
+    if (signIn &&
+        (detail.contains('confirm') || detail.contains('email_not_verified'))) {
       throw const EshaException(
         'EMAIL_VERIFICATION_REQUIRED',
         'Complete your Korlix email verification, then sign in.',

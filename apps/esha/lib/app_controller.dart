@@ -12,12 +12,22 @@ import 'services/vanity_sync.dart';
 import 'voice_controller.dart';
 
 class ChatTurn {
-  const ChatTurn(this.role, this.content, {this.requestId, this.prompt});
+  const ChatTurn(
+    this.role,
+    this.content, {
+    this.requestId,
+    this.prompt,
+    this.products = const [],
+  });
+  final List<Product> products;
   final String role, content;
   final String? requestId, prompt;
+  bool _isHighSurrogate(int unit) => unit >= 0xd800 && unit <= 0xdbff;
   Json toJson() => {
     'role': role,
-    'content': content.length > 1500 ? content.substring(0, 1500) : content,
+    'content': content.length > 1500
+        ? content.substring(0, _isHighSurrogate(content.codeUnitAt(1499)) ? 1499 : 1500)
+        : content,
   };
 }
 
@@ -100,7 +110,13 @@ class EshaController extends ChangeNotifier {
   AuthSession? get session => api.session;
   Vanity get vanity => sync.value;
   bool get hasAppAccess => purchases.hasAppAccess;
-  bool get canEditCollection => hasAppAccess && sync.canEdit;
+  bool get canEditCollection =>
+      !_disposed &&
+      !initializing &&
+      !authBusy &&
+      hasAppAccess &&
+      sync.userId == session?.userId &&
+      sync.canEdit;
   Recommendation get recommendation => recommend(catalog, vanity);
   bool get hasPendingQuestion => _pendingConsultation != null;
   String? get pendingQuestion => _pendingConsultation?['question'] as String?;
@@ -285,7 +301,8 @@ class EshaController extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
-    ++_accountEpoch;
+    final epoch = ++_accountEpoch;
+    authBusy = true;
     _resetAccountPrivacy();
     chat = [];
     chatError = null;
@@ -294,6 +311,7 @@ class EshaController extends ChangeNotifier {
     authError = null;
     // Turn off audio and send the account-bound stop before discarding auth.
     await voice.stop();
+    if (_disposed || epoch != _accountEpoch) return;
     final closing = api.signOut();
     authBusy = false;
     purchases.accountChanged();
@@ -302,6 +320,7 @@ class EshaController extends ChangeNotifier {
     try {
       await closing;
     } catch (e) {
+      if (_disposed || epoch != _accountEpoch) return;
       notice = e is EshaException
           ? e.message
           : 'Signed out locally. Remote closure could not be confirmed.';
@@ -310,7 +329,7 @@ class EshaController extends ChangeNotifier {
   }
 
   Future<void> _accountLost() async {
-    ++_accountEpoch;
+    final epoch = ++_accountEpoch;
     // This transition owns cancellation; an older auth future must not clear a
     // newer request's busy state when its epoch-guarded finally runs.
     authBusy = false;
@@ -321,6 +340,7 @@ class EshaController extends ChangeNotifier {
     chatError = null;
     purchases.accountChanged();
     await sync.attach(null);
+    if (_disposed || epoch != _accountEpoch) return;
     notice = 'Your Korlix session ended. Sign in again to sync your account collection.';
     _changed();
   }
@@ -449,7 +469,13 @@ class EshaController extends ChangeNotifier {
     }
     if (!_maySendToAi()) return;
     final text = question.trim();
-    if (text.isEmpty || text.length > 3000) return;
+    if (text.isEmpty || text.length > 3000) {
+      chatError = text.isEmpty
+          ? 'Type your question first.'
+          : 'Please shorten your question. Some emoji count as two characters.';
+      _changed();
+      return;
+    }
     if (!purchases.canConsult) {
       chatError = 'Check your Esha membership and available consultation allowance first.';
       _changed();
@@ -475,6 +501,52 @@ class EshaController extends ChangeNotifier {
         },
     };
     await retryQuestion();
+  }
+
+  /// Forget only this account's local retry. Never send or cancel a request.
+  Future<bool> discardPendingQuestion() async {
+    if (chatBusy || !hasPendingQuestion || session == null) return false;
+    final owner = api.owner(), epoch = _accountEpoch;
+    bool current() =>
+        !_disposed && api.isOwner(owner) && epoch == _accountEpoch;
+    chatBusy = true;
+    _changed();
+    try {
+      await api.secureStorage.remove(_pendingKey(owner.userId));
+      if (!current()) return false;
+      _pendingConsultation = null;
+      chatError = null;
+      return true;
+    } catch (_) {
+      if (current()) {
+        chatError = 'Esha could not remove the saved question. Try again.';
+      }
+      return false;
+    } finally {
+      if (current()) {
+        chatBusy = false;
+        _changed();
+      }
+    }
+  }
+
+  void clearChat() {
+    if (chatBusy || hasPendingQuestion || _disposed) return;
+    chat = [];
+    chatError = null;
+    _reportReceipts.clear();
+    _changed();
+  }
+
+  Future<void> _finishQuestion(OwnerSnapshot owner, int epoch) async {
+    _pendingConsultation = null;
+    try {
+      await api.secureStorage.remove(_pendingKey(owner.userId));
+    } catch (_) {
+      if (api.isOwner(owner) && epoch == _accountEpoch) {
+        chatError = 'Esha could not clear the saved retry from this device. It may reappear when you sign in. Nothing will be resent automatically.';
+      }
+    }
   }
 
   Future<void> retryQuestion() async {
@@ -541,12 +613,17 @@ class EshaController extends ChangeNotifier {
           answer,
           requestId: request['requestId'] as String,
           prompt: request['question'] as String,
+          products: strings(result['productIds'])
+              .take(12)
+              .toSet()
+              .map(catalog.byId)
+              .whereType<Product>()
+              .toList(growable: false),
         ),
       ];
       if (chat.length > 30) chat = chat.sublist(chat.length - 30);
       purchases.applyAllowance(object(result['usage']));
-      _pendingConsultation = null;
-      await api.secureStorage.remove(_pendingKey(snapshot.userId));
+      await _finishQuestion(snapshot, epoch);
     } catch (e) {
       if (!api.isOwner(snapshot) || epoch != _accountEpoch) return;
       final error = e is EshaException
@@ -558,12 +635,15 @@ class EshaController extends ChangeNotifier {
       if (error.code == 'request_finished' ||
           error.code == 'invalid_request' ||
           error.status == 402 ||
-          error.status == 403) {
-        _pendingConsultation = null;
-        await api.secureStorage.remove(_pendingKey(snapshot.userId));
-        chatError = error.code == 'request_finished'
+          error.status == 403 ||
+          error.status == 413 ||
+          error.code == 'consultation_input_too_long') {
+        chatError = error.status == 413 || error.code == 'consultation_input_too_long'
+            ? 'Try a shorter question or start a new chat to reduce the conversation length.'
+            : error.code == 'request_finished'
             ? 'That request finished without an available reply. You can send a new question when you are ready.'
             : error.message;
+        await _finishQuestion(snapshot, epoch);
       } else if (error.code == 'idempotency_mismatch') {
         chatError = 'The saved request does not match the server copy. Refresh membership and contact Korlix support before resending.';
       } else {
@@ -631,7 +711,7 @@ class EshaController extends ChangeNotifier {
         'prompt': evidence.question,
         'reason': reason,
         'details': notes,
-        'appVersion': '1.0.0+1',
+        'appVersion': '1.0.1+8',
         'platform': api.platform,
       });
       api.verifyOwner(snapshot);

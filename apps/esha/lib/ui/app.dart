@@ -780,6 +780,12 @@ class _ConsultScreenState extends State<ConsultScreen> {
       ),
     ),
     const SizedBox(height: 20),
+    if (c.chat.isNotEmpty && !c.hasPendingQuestion)
+      TextButton.icon(
+        onPressed: c.chatBusy ? null : () => _confirmChatReset(c),
+        icon: const Icon(Icons.add_comment_outlined),
+        label: const Text('Start a new chat'),
+      ),
     if (c.chat.isEmpty && !c.hasPendingQuestion)
       const Padding(
         padding: EdgeInsets.symmetric(vertical: 12),
@@ -808,6 +814,12 @@ class _ConsultScreenState extends State<ConsultScreen> {
               const SizedBox(height: 8),
               SelectableText(turn.content),
               if (turn.role == 'assistant') ...[
+                for (final product in turn.products)
+                  TextButton.icon(
+                    onPressed: () => showProduct(context, product, c),
+                    icon: const Icon(Icons.shopping_bag_outlined, size: 18),
+                    label: Text('${product.brand} · ${product.name}'),
+                  ),
                 const SizedBox(height: 10),
                 TextButton.icon(
                   key: ValueKey('esha-report-${turn.requestId}'),
@@ -843,11 +855,16 @@ class _ConsultScreenState extends State<ConsultScreen> {
                 ? const LinearProgressIndicator()
                 : OutlinedButton.icon(
                     onPressed: c.hasAppAccess && c.aiSharingConsented
-                        ? c.retryQuestion
+                        ? () => _sendQuestion(c, retry: true)
                         : null,
                     icon: const Icon(Icons.refresh),
                     label: const Text('Retry this question'),
                   ),
+            if (!c.chatBusy)
+              TextButton(
+                onPressed: () => _confirmChatReset(c, discard: true),
+                child: const Text('Discard pending question'),
+              ),
           ],
         ),
       ),
@@ -874,11 +891,7 @@ class _ConsultScreenState extends State<ConsultScreen> {
         child: FilledButton.icon(
           onPressed:
               c.aiSharingConsented && c.purchases.canConsult && !c.chatBusy
-              ? () {
-                  final text = question.text;
-                  c.ask(text);
-                  if (text.trim().isNotEmpty) question.clear();
-                }
+              ? () => _sendQuestion(c)
               : null,
           icon: const Icon(Icons.arrow_upward),
           label: const Text('Ask Esha'),
@@ -891,6 +904,63 @@ class _ConsultScreenState extends State<ConsultScreen> {
       style: TextStyle(fontSize: 11, color: muted),
     ),
   ];
+
+  Future<void> _sendQuestion(EshaController c, {bool retry = false}) async {
+    final epoch = c.accountEpoch, before = c.chat, draft = question.text;
+    if (retry) {
+      await c.retryQuestion();
+    } else {
+      await c.ask(draft);
+    }
+    if (mounted &&
+        epoch == c.accountEpoch &&
+        !identical(before, c.chat) &&
+        question.text == draft) {
+      question.clear();
+    }
+  }
+
+  Future<void> _confirmChatReset(
+    EshaController c, {
+    bool discard = false,
+  }) async {
+    final epoch = c.accountEpoch;
+    final pending = c.pendingQuestion;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(discard ? 'Discard pending question?' : 'Start a new chat?'),
+        content: Text(
+          discard
+              ? 'This removes the retry from this device. It cannot cancel a request already sent or restore a consultation. A new question may use another consultation.'
+              : 'This clears the conversation on this device. Esha will leave these messages out of your next question.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(discard ? 'Discard' : 'New chat'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        confirmed != true ||
+        c.accountEpoch != epoch ||
+        c.pendingQuestion != pending ||
+        c.chatBusy) {
+      return;
+    }
+    if (discard) {
+      final removed = await c.discardPendingQuestion();
+      if (mounted && removed && epoch == c.accountEpoch) question.clear();
+    } else {
+      c.clearChat();
+    }
+  }
 
   Future<void> _reportAnswer(ChatTurn turn) async {
     final c = widget.controller;
@@ -1549,11 +1619,13 @@ class SyncPanel extends StatelessWidget {
               spacing: 12,
               children: [
                 TextButton(
-                  onPressed: sync.retry,
+                  onPressed: sync.checking ? null : sync.retry,
                   child: const Text('Retry sync'),
                 ),
                 TextButton(
-                  onPressed: () async {
+                  onPressed: sync.checking ? null : () async {
+                    final epoch = controller.accountEpoch;
+                    final draft = sync.value;
                     final replace = await showDialog<bool>(
                       context: context,
                       builder: (context) => AlertDialog(
@@ -1573,7 +1645,13 @@ class SyncPanel extends StatelessWidget {
                         ],
                       ),
                     );
-                    if (replace == true) await sync.loadAccountVersion();
+                    if (replace == true &&
+                        context.mounted &&
+                        controller.accountEpoch == epoch &&
+                        controller.hasAppAccess &&
+                        identical(draft, sync.value)) {
+                      await sync.loadAccountVersion();
+                    }
                   },
                   child: const Text('Load account version'),
                 ),
