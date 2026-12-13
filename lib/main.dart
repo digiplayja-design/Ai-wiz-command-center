@@ -11331,7 +11331,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
       if (tool == 'Virtual Closet') return 'Your private wardrobe, AI try-on, saved looks and KORLIX styling';
       if (tool == 'Contract Radar') return 'Find source-linked contracts, save opportunities and prepare bids with KORLIX';
       if (tool == 'Bookkeeping 2027') return 'Enterprise: business records, income, expenses and CSV export';
-      if (tool == 'Funnel Studio') return 'Enterprise pages, lead capture and campaign links';
+      if (tool == 'Funnel Studio') return 'Enterprise sales funnels, leads, bookings and results';
       if (tool == 'Payroll') return 'Enterprise US payroll, employee onboarding and payroll tax workflows';
       if (tool == 'KORLIX 2MEETU' || tool == 'Scheduling') return 'Free scheduling, booking pages, group sessions and appointments';
       if (tool == 'Business Passport') return 'Your free business page: services, photos, booking link and shareable QR';

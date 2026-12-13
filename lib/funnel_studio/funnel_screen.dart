@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../workforce/workforce_style.dart';
 import 'funnel_client.dart';
 import 'funnel_inbox.dart';
+import 'funnel_sales.dart';
 import 'funnel_templates.dart';
 import 'funnel_sections.dart';
 import 'funnel_questions.dart';
@@ -41,6 +42,7 @@ class _FunnelScreenState extends State<FunnelScreen> {
   String _name = '', _tab = 'Page', _search = '', _status = 'All';
   String? _error;
   bool _busy = false, _dirty = false, _aiReady = false, _denied = false;
+  bool _sales = false;
   int _revision = 0;
   int _epoch = 0, _operation = 0;
   final _dialogs = <DialogRoute<dynamic>>{};
@@ -76,6 +78,7 @@ class _FunnelScreenState extends State<FunnelScreen> {
     _dirty = false;
     _busy = false;
     _aiReady = false;
+    _sales = false;
     _error = null;
     _revision++;
     _tags.updateAll((key, value) => key == 'medium' ? 'paid' : '');
@@ -210,6 +213,7 @@ class _FunnelScreenState extends State<FunnelScreen> {
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
       _aiReady = data['ai_ready'] == true;
+      _sales = data['sales_desk'] == true;
     });
   });
   void _take(Map<String, dynamic> f) {
@@ -235,6 +239,7 @@ class _FunnelScreenState extends State<FunnelScreen> {
           data: WfStyle.theme,
           child: AlertDialog(
             title: Text(title),
+            scrollable: true,
             content: SizedBox(width: 440, child: Text(text)),
             actions: [
               TextButton(
@@ -416,7 +421,87 @@ class _FunnelScreenState extends State<FunnelScreen> {
     );
   }
 
-  Future<void> _generate() async {
+  Future<void> _openDeal(String leadId) async {
+    final epoch = _epoch, id = _selected!['id'].toString();
+    final result = await _dialog<String>(
+      (c) => FunnelDealDialog(
+        id: id,
+        leadId: leadId,
+        aiReady: _aiReady,
+        client: widget.client,
+        confirm: _confirm,
+      ),
+      dismissible: false,
+    );
+    if (!_current(epoch) || _selected?['id'] != id) return;
+    if (result == 'queue') await _queueFollowup(leadId);
+    if (result == 'review') setState(() => _tab = 'Follow-ups');
+  }
+
+  Future<void> _chooseBooking() async {
+    final id = _selected!['id'], epoch = _epoch;
+    List? found;
+    await _run((_, client) async {
+      final result = await client.request('GET', '/$id/sales/events');
+      found = result['events'] as List;
+    });
+    if (!_current(epoch) || _selected?['id'] != id || found == null) return;
+    final events = found!;
+    final value = await _dialog<String>(
+      (c) => Theme(
+        data: WfStyle.theme,
+        child: SimpleDialog(
+          title: const Text('Choose a 2MEETU page'),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
+              child: Text(
+                events.isEmpty
+                    ? 'Publish a booking page in 2MEETU to use it here.'
+                    : 'Choose your default booking link after submission. Custom routes keep their own links.',
+              ),
+            ),
+            for (final e in events)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(c, e['url'] as String),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${e['title']} · ${e['minutes']} min',
+                      style: const TextStyle(
+                        color: WfStyle.cyan,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      e['url'],
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: WfStyle.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (value != null && _current(epoch) && _selected?['id'] == id) {
+      setState(() {
+        _draft['booking_url'] = value;
+        _revision++;
+        _dirty = true;
+      });
+    }
+  }
+
+  Future<void> _generate({bool meeting = false}) async {
     if (_busy || _denied || _selected == null) return;
     final epoch = _epoch, id = _selected!['id'];
     final brief = TextEditingController();
@@ -424,7 +509,7 @@ class _FunnelScreenState extends State<FunnelScreen> {
       (c) => Theme(
         data: WfStyle.theme,
         child: AlertDialog(
-          title: const Text('Create with KORLIX'),
+          title: Text(meeting ? 'Meeting to funnel' : 'Create with KORLIX'),
           content: SizedBox(
             width: 540,
             child: SingleChildScrollView(
@@ -432,18 +517,24 @@ class _FunnelScreenState extends State<FunnelScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Describe your business, audience, offer, and the action you want visitors to take. KORLIX will replace the page copy with a draft for you to review.',
+                  Text(
+                    meeting
+                        ? 'Paste only approved, non-confidential meeting notes. Leave out customer names and contact details. KORLIX will send these notes, your draft brand and headline to OpenAI to turn agreed actions into page copy for review.'
+                        : 'Describe your business, audience, offer, and the action you want visitors to take. KORLIX will replace the page copy with a draft for you to review.',
                   ),
                   const SizedBox(height: 18),
                   TextField(
                     controller: brief,
                     minLines: 5,
                     maxLines: 9,
-                    maxLength: 2400,
-                    decoration: const InputDecoration(
-                      labelText: 'Your brief',
-                      hintText: 'We help… Our offer is… Our audience is…',
+                    maxLength: meeting ? 1800 : 2400,
+                    decoration: InputDecoration(
+                      labelText: meeting
+                          ? 'Approved meeting notes'
+                          : 'Your brief',
+                      hintText: meeting
+                          ? 'Audience, agreed offer, next action, dates…'
+                          : 'We help… Our offer is… Our audience is…',
                     ),
                   ),
                   const Text(
@@ -477,7 +568,11 @@ class _FunnelScreenState extends State<FunnelScreen> {
       final d = await client.request(
         'POST',
         '/generate',
-        body: {'brief': result},
+        body: {
+          'brief': meeting
+              ? 'Draft a public offer from the approved notes. Use only agreed facts and next actions. Omit private information, participant names and internal discussion. Preserve the brand. Current brand and headline — ${_draft['brand']} / ${_draft['headline']}. Approved notes — $result'
+              : result,
+        },
       );
       if (_current(runEpoch) && _selected?['id'] == id) {
         setState(() {
@@ -929,6 +1024,17 @@ class _FunnelScreenState extends State<FunnelScreen> {
                                   _take(f);
                                 },
                               ),
+                              if (_sales) ...[
+                                const SizedBox(height: 8),
+                                _button(
+                                  'Sales desk',
+                                  Icons.view_kanban_outlined,
+                                  () {
+                                    _take(f);
+                                    setState(() => _tab = 'Sales desk');
+                                  },
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -1018,6 +1124,7 @@ class _FunnelScreenState extends State<FunnelScreen> {
                     'Page',
                     'Preview',
                     'Rehearsal',
+                    if (_sales) ...['Sales desk', 'Results', 'A/B test'],
                     'Ads workspace',
                     'Campaign links',
                     'Leads',
@@ -1033,14 +1140,46 @@ class _FunnelScreenState extends State<FunnelScreen> {
                 ],
               ),
               const SizedBox(height: 22),
-              FunnelLaunchChecklist(
-                key: ValueKey('launch-${_selected!['id']}'),
-                document: _draft,
-                dirty: _dirty,
-                onEdit: () => _editField('name'),
-                onEditField: _editField,
-                onPreview: () => _jumpTo('Preview', _previewAnchor),
-              ),
+              if (_tab == 'Sales desk' || _tab == 'Results')
+                FunnelSales(
+                  key: ValueKey('sales-${_selected!['id']}'),
+                  client: widget.client,
+                  id: _selected!['id'],
+                  results: _tab == 'Results',
+                  onOpenDeal: _openDeal,
+                  onTab: (t) => setState(() => _tab = t),
+                )
+              else if (_tab == 'A/B test')
+                FunnelExperiment(
+                  key: ValueKey('test-${_selected!['id']}'),
+                  client: widget.client,
+                  id: _selected!['id'],
+                  dirty: _dirty,
+                  version: _selected!['version'],
+                  confirm: _confirm,
+                  onPage: () => setState(() => _tab = 'Page'),
+                  onDraft: (copy) {
+                    setState(() {
+                      _draft['headline'] = copy['headline'];
+                      _draft['cta'] = copy['cta'];
+                      _revision++;
+                      _dirty = true;
+                      _tab = 'Page';
+                    });
+                    _notice(
+                      'Draft updated. Preview before saving and publishing.',
+                    );
+                  },
+                )
+              else
+                FunnelLaunchChecklist(
+                  key: ValueKey('launch-${_selected!['id']}'),
+                  document: _draft,
+                  dirty: _dirty,
+                  onEdit: () => _editField('name'),
+                  onEditField: _editField,
+                  onPreview: () => _jumpTo('Preview', _previewAnchor),
+                ),
               const SizedBox(height: 22),
               if (_tab == 'Page') ...[
                 if (box.maxWidth < 600)
@@ -1087,6 +1226,14 @@ class _FunnelScreenState extends State<FunnelScreen> {
                     ),
                   ),
                 const SizedBox(height: 22),
+                if (_sales) ...[
+                  _button(
+                    'Meeting to funnel',
+                    Icons.groups_2_outlined,
+                    _aiReady ? () => _generate(meeting: true) : null,
+                  ),
+                  const SizedBox(height: 18),
+                ],
                 if (box.maxWidth > 1080)
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1439,6 +1586,14 @@ class _FunnelScreenState extends State<FunnelScreen> {
           hint:
               'Default when no route matches. Shown after submission. Use HTTPS.',
         ),
+        if (_sales) ...[
+          _button(
+            'Choose from 2MEETU',
+            Icons.calendar_today_outlined,
+            _chooseBooking,
+          ),
+          const SizedBox(height: 16),
+        ],
         FunnelBookingEditor(
           key: ValueKey('$_revision:booking-routes'),
           document: _draft,
