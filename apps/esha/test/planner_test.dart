@@ -13,6 +13,11 @@ void main() {
     expect(results('  BEIGE   satin  elf '), ['elf-o-face-dirty-talk']);
     expect(results('glass clear'), ['nyx-butter-gloss']);
     expect(results('fragrance-free'), contains('native-wash-unscented'));
+    expect(results('scented'), [
+      'native-wash-coconut-vanilla',
+      'eos-vanilla-cashmere',
+    ]);
+    expect(results('unscented'), results('fragrance-free'));
     expect(results('dewy lipstick'), isEmpty);
     expect(results('  '), hasLength(catalog.products.length));
   });

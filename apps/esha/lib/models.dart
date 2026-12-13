@@ -79,7 +79,12 @@ class Product {
         if (fragrance == 'scented') 'scented',
       ].join(' '),
     );
-    return terms.split(' ').every(searchable.contains);
+    return terms.split(' ').every((term) {
+      // "Unscented" contains "scented" but means the opposite.
+      if (term == 'scented') return fragrance == 'scented';
+      if (term == 'unscented') return fragrance == 'none';
+      return searchable.contains(term);
+    });
   }
 
   Json toContext() => {

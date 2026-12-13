@@ -47,6 +47,19 @@ class PolicyLinks extends StatelessWidget {
       TextButton(onPressed: () => openSource(context, url), child: Text(label));
 }
 
+Widget _accountNotice(EshaController c) => Padding(
+  padding: const EdgeInsets.only(bottom: 16),
+  child: EshaPanel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(liveRegion: true, child: Text(c.notice!)),
+        TextButton(onPressed: c.clearNotice, child: const Text('Dismiss')),
+      ],
+    ),
+  ),
+);
+
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key, required this.controller});
   final EshaController controller;
@@ -95,6 +108,7 @@ class _AccountScreenState extends State<AccountScreen> {
                         'A little more you.',
                         'Your profile, your collection and your membership, in one place.',
                       ),
+                      if (c.notice != null) _accountNotice(c),
                       if (c.session == null)
                         _authPanel(c)
                       else
@@ -133,10 +147,13 @@ class _AccountScreenState extends State<AccountScreen> {
                                 onPressed: c.authBusy
                                     ? null
                                     : () async {
+                                        email.clear();
+                                        ageBand = '';
+                                        termsAccepted = false;
+                                        privacyAcknowledged = false;
+                                        parentPermission = false;
+                                        _setAuthMode(_AuthMode.signIn);
                                         await c.signOut();
-                                        if (mounted) {
-                                          _setAuthMode(_AuthMode.signIn);
-                                        }
                                       },
                                 icon: const Icon(Icons.logout, size: 18),
                                 label: const Text('Sign out on this device'),
@@ -167,7 +184,7 @@ class _AccountScreenState extends State<AccountScreen> {
                                 'olive': 'Olive',
                               },
                               value: profile.undertone,
-                              onChanged: c.sync.canEdit
+                              onChanged: c.canEditProfile
                                   ? (v) => c.setProfile(
                                       BeautyProfile(
                                         undertone: v,
@@ -185,7 +202,7 @@ class _AccountScreenState extends State<AccountScreen> {
                             SwitchListTile.adaptive(
                               contentPadding: EdgeInsets.zero,
                               value: profile.shareWithEsha,
-                              onChanged: c.sync.canEdit
+                              onChanged: c.canEditProfile
                                   ? (v) => c.setProfile(
                                       BeautyProfile(
                                         undertone: profile.undertone,
@@ -626,6 +643,9 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<void> _requestDeletion() async {
+    final c = widget.controller;
+    if (c.authBusy || c.session == null || deleting) return;
+    final owner = c.api.owner(), epoch = c.accountEpoch;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -645,13 +665,14 @@ class _AccountScreenState extends State<AccountScreen> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted || c.authBusy) return;
+    if (epoch != c.accountEpoch || !c.api.isOwner(owner)) return;
     setState(() => deleting = true);
     try {
-      final result = await widget.controller.requestDeletion();
-      if (mounted) showMessage(context, result);
+      final result = await c.requestDeletion();
+      if (mounted && c.api.isOwner(owner)) showMessage(context, result);
     } catch (e) {
-      if (mounted) {
+      if (mounted && c.api.isOwner(owner)) {
         showMessage(
           context,
           e is EshaException
@@ -717,6 +738,7 @@ class MembershipScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (c.notice != null) _accountNotice(c),
                       EshaPanel(
                         color: plum,
                         child: Column(

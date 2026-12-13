@@ -142,6 +142,7 @@ class EshaController extends ChangeNotifier {
   }
 
   void _resetAccountPrivacy() {
+    notice = null;
     selfie.removePhoto();
     voice.setAudioConsent(false);
     _aiConsentUser = null;
@@ -378,8 +379,17 @@ class EshaController extends ChangeNotifier {
     sync.update(vanity.copyWith(prefs: prefs));
   }
 
-  void setProfile(BeautyProfile profile) =>
-      sync.update(vanity.copyWith(beautyProfile: profile));
+  bool get canEditProfile =>
+      !_disposed &&
+      !initializing &&
+      !authBusy &&
+      sync.canEdit &&
+      sync.userId == session?.userId;
+
+  void setProfile(BeautyProfile profile) {
+    if (canEditProfile) sync.update(vanity.copyWith(beautyProfile: profile));
+  }
+
   void setStudio(StudioLook look) {
     if (_disposed ||
         authBusy ||

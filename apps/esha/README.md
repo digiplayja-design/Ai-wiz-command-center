@@ -133,13 +133,12 @@ check must verify the active store entitlement for the same signed-in Korlix
 account. Stale or unavailable verification pauses feature access while keeping
 saved collections; account and membership controls remain reachable.
 
-**No trial or monthly consultation counts, Esha-specific AI model choice or
-token/attempt budgets have been approved.** The backend has no default or unlimited
-allowance. Its configured counts must be disclosed before purchase. Missing
-counts, token/attempt limits, explicit activation or verified store configuration keep
-new purchases and native consultations unavailable. Purchase restoration remains
-available separately from opening new sales; restored feature access still
-requires fresh verification of an active same-account entitlement.
+The combined voice and deep-thinking policy specifies 5 voice minutes and
+2 deep consultations during the trial, then 30 minutes and 10 consultations
+per monthly period. The backend must confirm service availability, attempt
+budgets and store configuration before a sale. Purchase restoration remains
+available separately. Each restoration requires an active entitlement on the
+same account. Changing the version or installing the app grants no allowance.
 
 See [the native billing contract](../../backend/esha/billing/README.md) for
 verification, entitlement accounting, refund handling and configuration.
@@ -156,15 +155,20 @@ use lockfile enforcement. From the repository root:
 bash scripts/esha/validate.sh
 ```
 
-This validates source configuration, resolves locked dependencies, checks Dart
-formatting, runs static analysis and executes Flutter tests. The current native
-source passed **49 tests**, formatting and static analysis locally and in the
-successful cloud build at commit `bf4ff498e3aa71eea07d4052d8789cd37ddba7c0`.
-The inactive AI preparation passed **55 scoped backend tests**, with its six
-adapter tests passing again after the final activation guard. An earlier broader
-backend checkpoint passed 121 tests; that earlier count is not presented as a
-rerun of the later AI preparation.
-SDK telemetry is explicitly suppressed by the Esha validation and build commands.
+The script checks the bundle identity, resolves locked dependencies, checks
+Dart formatting, runs static analysis and executes Flutter tests. The Esha
+validation workflow also compiles Android and iOS Simulator artifacts. Run
+the isolated backend tests with Node 22 from the repository root.
+
+```sh
+cd backend
+npm ci --ignore-scripts
+node --check server.js
+node --test test/esha*.test.mjs
+```
+
+These tests use local database fixtures and simulated store and AI responses.
+They do not apply migrations to the hosted database or purchase subscriptions.
 
 See [the build and signing guide](../../scripts/esha/README.md) for Android debug
 and unsigned builds, iOS Simulator builds, and the separately configured signed

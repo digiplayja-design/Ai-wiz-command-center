@@ -64,6 +64,51 @@ Future<EshaController> controllerWith(KorlixApi api) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('deletion confirmation stays with the account', (tester) async {
+    var user = accountA, deletions = 0;
+    final api = apiWith((request) async {
+      if (request.url.path == '/api/account/delete-request') deletions++;
+      return response(authPayload(user));
+    });
+    final c = await controllerWith(api);
+    addTearDown(c.dispose);
+    await api.signIn('a@example.test', 'fixture');
+    await tester.pumpWidget(MaterialApp(home: AccountScreen(controller: c)));
+    final button = find.text('Request Korlix account deletion');
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Request deletion'), findsOneWidget);
+    user = accountB;
+    await api.signIn('b@example.test', 'fixture');
+    await tester.tap(find.text('Request deletion'));
+    await tester.pumpAndSettle();
+    expect(deletions, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('sign-out warnings are visible when signed out', (tester) async {
+    final api = apiWith((request) async {
+      if (request.url.path == '/api/auth/signout') return response({}, 503);
+      return response(authPayload(accountA));
+    });
+    final c = await controllerWith(api);
+    addTearDown(c.dispose);
+    await api.signIn('a@example.test', 'fixture');
+    await tester.pumpWidget(MaterialApp(home: AccountScreen(controller: c)));
+    await tester.ensureVisible(find.text('Sign out on this device'));
+    await tester.tap(find.text('Sign out on this device'));
+    await tester.pumpAndSettle();
+    expect(api.session, isNull);
+    expect(find.textContaining('Remote session closure'), findsOneWidget);
+    await tester.ensureVisible(find.text('Dismiss'));
+    await tester.tap(find.text('Dismiss'));
+    await tester.pumpAndSettle();
+    expect(c.notice, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('pending email confirmation does not create a signed-in session or membership', () async {
     http.Request? sent;
     final secure = MemoryStore(), local = MemoryStore();
