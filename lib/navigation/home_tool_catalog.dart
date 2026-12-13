@@ -184,7 +184,7 @@ const _toolDetails = <String, String>{
   'SEO Agent': 'Improve how your website is found',
   'AI Visibility': 'Check your presence in AI answers',
   'Contract Radar': 'Find and track contract opportunities',
-  'Funnel Studio': 'Build business funnels · Enterprise',
+  'Funnel Studio': 'Sales funnels and deals · Enterprise',
   'Payroll': 'Manage payroll · Enterprise',
   'Live Studio': 'Create a live session',
   'The Pod and You': 'Create a podcast with AI',
