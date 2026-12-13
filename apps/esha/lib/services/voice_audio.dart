@@ -231,7 +231,11 @@ class WebRtcVoiceAudio implements VoiceAudioTransport {
     // Disable audio synchronously before awaiting native disposal or the server.
     final microphone = _microphone;
     for (final track in microphone?.getTracks() ?? <MediaStreamTrack>[]) {
-      track.enabled = false;
+      try {
+        track.enabled = false;
+      } catch (_) {
+        // Still close the connection and stop/dispose every track below.
+      }
     }
     final peer = _peer, channel = _channel;
     _peer = null;

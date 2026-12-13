@@ -44,7 +44,12 @@ class PreferenceStore implements StringStore {
 
   @override
   Future<void> remove(String key) async {
-    await preferences.remove(key);
+    if (!await preferences.remove(key)) {
+      throw const EshaException(
+        'LOCAL_STORAGE',
+        'This device could not clear the saved setting.',
+      );
+    }
   }
 }
 
@@ -136,6 +141,7 @@ class KorlixApi implements VanityGateway {
     http.Client? client,
   }) : _client = client ?? http.Client();
   static const sessionKey = 'esha.native.session.v1';
+  static const _blockedRestore = 'esha.native.blockRestore.v1';
   static const deviceKey = 'esha.native.device.v1';
   final ServiceConfig config;
   final StringStore secureStorage, localStorage;
@@ -144,7 +150,7 @@ class KorlixApi implements VanityGateway {
   AuthSession? _session;
   int _epoch = 0;
   String? _device;
-  Future<void>? _refreshing, _closing;
+  Future<void>? _refreshing, _closing, _deviceSetup;
   Future<void> _sessionWrites = Future.value();
   int? _refreshEpoch;
   void Function()? onSessionInvalidated;
@@ -176,11 +182,21 @@ class KorlixApi implements VanityGateway {
   }
 
   Future<void> initializeDevice() async {
-    _device ??= await localStorage.read(deviceKey);
-    if (_device == null ||
-        !RegExp(r'^esha-native-[a-f0-9-]{36}$').hasMatch(_device!)) {
-      _device = 'esha-native-${const Uuid().v4()}';
-      await localStorage.write(deviceKey, _device!);
+    if (_device != null) return;
+    if (_deviceSetup != null) return _deviceSetup;
+    final setup = () async {
+      var id = await localStorage.read(deviceKey);
+      if (id == null || !RegExp(r'^esha-native-[a-f0-9-]{36}$').hasMatch(id)) {
+        id = 'esha-native-${const Uuid().v4()}';
+        await localStorage.write(deviceKey, id);
+      }
+      _device = id;
+    }();
+    _deviceSetup = setup;
+    try {
+      await setup;
+    } finally {
+      if (identical(_deviceSetup, setup)) _deviceSetup = null;
     }
   }
 
@@ -201,6 +217,10 @@ class KorlixApi implements VanityGateway {
     final epoch = _epoch;
     await initializeDevice();
     if (epoch != _epoch) return null;
+    // A failed keychain deletion must never restore a signed-out account.
+    if (await localStorage.read(_blockedRestore) != null || epoch != _epoch) {
+      return null;
+    }
     final stored = await secureStorage.read(sessionKey);
     if (stored == null) return null;
     try {
@@ -423,9 +443,18 @@ class KorlixApi implements VanityGateway {
     final operation = _sessionWrites.catchError((Object _) {}).then((_) async {
       if (epoch != _epoch) return;
       if (candidate == null) {
-        await secureStorage.remove(sessionKey);
+        try {
+          await secureStorage.remove(sessionKey);
+        } catch (_) {
+          // Keep only a block flag in preferences. Tokens stay in the keychain.
+          await localStorage.write(_blockedRestore, '1');
+          rethrow;
+        }
       } else {
         await secureStorage.write(sessionKey, jsonEncode(candidate.toJson()));
+        if (await localStorage.read(_blockedRestore) != null) {
+          await localStorage.remove(_blockedRestore);
+        }
       }
     });
     _sessionWrites = operation;
@@ -437,23 +466,35 @@ class KorlixApi implements VanityGateway {
     final epoch = ++_epoch;
     _session = null;
     final closing = () async {
+      var cleared = true, revoked = previous == null;
       try {
         await _writeSession(epoch, null);
-        if (previous == null) return;
-        final response = await _request(
-          'POST',
-          '${config.apiOrigin}/api/auth/signout',
-          headers: {
-            'Authorization': 'Bearer ${previous.accessToken}',
-            ..._deviceHeaders,
-          },
-          body: {},
-        );
-        if (response.status != 401) _ensureSuccess(response);
       } catch (_) {
-        throw const EshaException(
+        cleared = false;
+      }
+      if (previous != null) {
+        try {
+          final response = await _request(
+            'POST',
+            '${config.apiOrigin}/api/auth/signout',
+            headers: {
+              'Authorization': 'Bearer ${previous.accessToken}',
+              ..._deviceHeaders,
+            },
+            body: {},
+          );
+          if (response.status != 401) _ensureSuccess(response);
+          revoked = true;
+        } catch (_) {
+          // Report either failure after attempting both cleanup operations.
+        }
+      }
+      if (!cleared || !revoked) {
+        throw EshaException(
           'SIGNOUT_UNCONFIRMED',
-          'Signed out on this device. Remote session closure was not confirmed; review active devices in your Korlix account.',
+          !cleared
+              ? 'Esha could not erase the saved login. Review active devices in your Korlix account before sharing this phone.'
+              : 'Signed out on this device. Remote session closure could not be confirmed. Review active devices in your Korlix account.',
         );
       }
     }();

@@ -77,9 +77,15 @@ class VoiceTestPurchases extends EshaPurchases {
 
 class VoiceTestStore extends MemoryStore {
   Completer<void>? beforeIntentWrite;
+  Completer<void>? beforeHistoryWrite;
   bool failIntentWrite = false;
   @override
   Future<void> write(String key, String value) async {
+    if (key.startsWith('esha.voice.recent.') && beforeHistoryWrite != null) {
+      final pending = beforeHistoryWrite!;
+      beforeHistoryWrite = null;
+      await pending.future;
+    }
     if (key.startsWith('esha.voice.pending.')) {
       if (failIntentWrite) throw StateError('secure storage unavailable');
       if (beforeIntentWrite != null) await beforeIntentWrite!.future;
@@ -158,7 +164,7 @@ class FakeVoiceGateway implements VoiceGateway {
 
 class FakeVoiceAudio implements VoiceAudioTransport {
   final channel = StreamController<VoiceAudioEvent>.broadcast();
-  bool closed = false, autoStarted = true;
+  bool closed = false, autoStarted = true, failClose = false;
   int enabled = 0, answers = 0;
   Object? offerFailure;
   Completer<String>? pendingOffer;
@@ -196,6 +202,7 @@ class FakeVoiceAudio implements VoiceAudioTransport {
     if (closed) return;
     closed = true;
     await channel.close();
+    if (failClose) throw StateError('Audio channel cleanup failed');
   }
 }
 
@@ -265,6 +272,39 @@ void main() {
     addTearDown(f.close);
     return f;
   }
+
+  test('audio cleanup failure still stops the call and blocks reuse', () async {
+    final f = await fixture();
+    await f.begin();
+    f.audios.single.failClose = true;
+    await f.voice.stop();
+    expect(f.gateway.stops, ['user_stop']);
+    expect(f.voice.hasPendingSession, isFalse);
+    expect(f.voice.error, contains('Close and reopen'));
+    await f.begin();
+    expect(f.gateway.creates, 1);
+    expect(f.voice.canStart, isFalse);
+  });
+
+  test('a delayed history write cannot clear the next call', () async {
+    final f = await fixture();
+    await f.begin();
+    final delayed = Completer<void>();
+    f.secure.beforeHistoryWrite = delayed;
+    f.gateway.state = 'closed';
+    f.gateway.finalized = true;
+    final checking = f.voice.reconcile();
+    await flush();
+    expect(f.secure.beforeHistoryWrite, isNull);
+    await f.voice.pause();
+    await f.begin();
+    expect(f.voice.active, isTrue);
+    delayed.complete();
+    await checking;
+    expect(f.voice.active, isTrue);
+    expect(f.voice.hasPendingSession, isTrue);
+    expect(f.secure.values['esha.voice.pending.$accountA'], f.gateway.lastId);
+  });
 
   test('a late failed poll cannot stop the next voice call', () async {
     final f = await fixture();
@@ -885,30 +925,33 @@ void main() {
     }
   });
 
-  test('missing voice route offers no call or usage, preserving errors', () async {
-    var status = 404;
-    final api = KorlixApi(
-      config: fixtureConfig(),
-      secureStorage: MemoryStore(),
-      localStorage: MemoryStore(),
-      platform: 'ios',
-      client: MockClient((request) async {
-        if (request.url.path == '/api/auth/signin') {
-          return http.Response(jsonEncode(authPayload(accountA)), 200);
-        }
-        expect(request.url.path, '/api/esha/voice/status');
-        return http.Response('Unavailable', status);
-      }),
-    );
-    addTearDown(api.dispose);
-    await api.signIn('member@example.test', 'not-a-real-password');
-    final gateway = KorlixVoiceGateway(api);
-    final result = await gateway.availability();
-    expect(result.enabled, isFalse);
-    expect(result.usage, isNull);
-    status = 500;
-    await expectLater(gateway.availability(), throwsA(isA<EshaException>()));
-  });
+  test(
+    'missing voice route offers no call or usage, preserving errors',
+    () async {
+      var status = 404;
+      final api = KorlixApi(
+        config: fixtureConfig(),
+        secureStorage: MemoryStore(),
+        localStorage: MemoryStore(),
+        platform: 'ios',
+        client: MockClient((request) async {
+          if (request.url.path == '/api/auth/signin') {
+            return http.Response(jsonEncode(authPayload(accountA)), 200);
+          }
+          expect(request.url.path, '/api/esha/voice/status');
+          return http.Response('Unavailable', status);
+        }),
+      );
+      addTearDown(api.dispose);
+      await api.signIn('member@example.test', 'not-a-real-password');
+      final gateway = KorlixVoiceGateway(api);
+      final result = await gateway.availability();
+      expect(result.enabled, isFalse);
+      expect(result.usage, isNull);
+      status = 500;
+      await expectLater(gateway.availability(), throwsA(isA<EshaException>()));
+    },
+  );
 
   test('authenticated gateway sends only agreed consent and SDP fields and never retries a failed create', () async {
     final calls = <http.Request>[];

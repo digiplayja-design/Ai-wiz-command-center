@@ -44,7 +44,12 @@ class EshaVoiceController extends ChangeNotifier {
   EshaVoicePhase phase = EshaVoicePhase.idle;
   VoiceAvailability? availability;
   VoiceUsage? usage;
-  String? error;
+  bool _cleanupFailed = false;
+  String? _error;
+  String? get error => _cleanupFailed
+      ? 'Esha could not confirm audio cleanup. Close and reopen the app before another call.'
+      : _error;
+  set error(String? value) => _error = value;
   String? resultsError;
   bool loadingResults = false;
   final Map<String, VoiceDeepResult> _deepResults = {};
@@ -87,6 +92,7 @@ class EshaVoiceController extends ChangeNotifier {
   bool get hasPendingSession => _pendingId != null;
   bool get canStart =>
       !_disposed &&
+      !_cleanupFailed &&
       _foreground &&
       !busy &&
       !hasPendingSession &&
@@ -249,7 +255,13 @@ class EshaVoiceController extends ChangeNotifier {
 
   Future<void> start() async {
     await attachAccount();
-    if (_disposed || busy || hasPendingSession || !_foreground) return;
+    if (_disposed ||
+        _cleanupFailed ||
+        busy ||
+        hasPendingSession ||
+        !_foreground) {
+      return;
+    }
     if (!audioConsent || !purchases.hasAppAccess) {
       error = !audioConsent
           ? 'Allow microphone audio sharing with OpenAI before starting voice.'
@@ -535,16 +547,24 @@ class EshaVoiceController extends ChangeNotifier {
     VoiceSessionStatus result,
     OwnerSnapshot owner,
   ) async {
-    if (result.requestId != _pendingId || !api.isOwner(owner)) return;
+    final epoch = _epoch;
+    bool current() =>
+        !_disposed &&
+        epoch == _epoch &&
+        result.requestId == _pendingId &&
+        api.isOwner(owner);
+    if (!current()) return;
     usage = result.usage;
     _mergeResults(result.deepResults);
     if (result.finalized) {
       await _closeAudio();
+      if (!current()) return;
       // Save only the completed call's UUID before clearing the unfinished
       // intent, so a crash cannot strand an answer that finishes after audio.
       await _rememberSession(result.requestId, owner);
+      if (!current()) return;
       await api.secureStorage.remove(_intentKey(owner.userId));
-      if (!api.isOwner(owner) || _disposed) return;
+      if (!current()) return;
       _pendingId = null;
       _creationSent = false;
       audioConsent = false;
@@ -660,10 +680,17 @@ class EshaVoiceController extends ChangeNotifier {
     _providerStarted = false;
     _startupTimer?.cancel();
     _elapsedTimer?.cancel();
+    if (audio == null && subscription == null) return;
     // close() disables local tracks before its first await.
-    final closing = audio?.close();
-    await subscription?.cancel();
-    await closing;
+    // A platform failure must not prevent the server stop or block sign-out.
+    try {
+      await Future.wait([
+        if (audio != null) Future<void>.sync(audio.close),
+        if (subscription != null) Future<void>.sync(subscription.cancel),
+      ]).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      _cleanupFailed = true;
+    }
   }
 
   void _cancelTimers() {

@@ -36,6 +36,15 @@ Future<EshaController> _controller(
   )..initializing = false;
 }
 
+class _LockedStore extends MemoryStore {
+  bool locked = false;
+  @override
+  Future<void> remove(String key) async {
+    if (locked) throw StateError('Keychain locked');
+    await super.remove(key);
+  }
+}
+
 class _SlowDevice extends MemoryStore {
   final device = Completer<String?>();
   @override
@@ -44,6 +53,40 @@ class _SlowDevice extends MemoryStore {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('a locked keychain still revokes and blocks a stale login', () async {
+    final secure = _LockedStore(), local = MemoryStore();
+    final paths = <String>[];
+    KorlixApi app() => KorlixApi(
+      config: fixtureConfig(),
+      secureStorage: secure,
+      localStorage: local,
+      platform: 'ios',
+      client: MockClient((request) async {
+        paths.add(request.url.path);
+        return _response(authPayload(accountA));
+      }),
+    );
+    final first = app();
+    addTearDown(first.dispose);
+    await first.signIn('a@example.test', 'fixture');
+    secure.locked = true;
+    await expectLater(first.signOut(), throwsA(isA<EshaException>()));
+    expect(first.session, isNull);
+    expect(paths, ['/api/auth/signin', '/api/auth/signout']);
+    expect(secure.values.containsKey(KorlixApi.sessionKey), isTrue);
+    expect(local.values.values.join(), isNot(contains('test-token')));
+    secure.locked = false;
+    final reopened = app();
+    addTearDown(reopened.dispose);
+    expect(await reopened.restoreSession(), isNull);
+    expect(paths, hasLength(2));
+    await reopened.signIn('a@example.test', 'fixture');
+    final next = app();
+    addTearDown(next.dispose);
+    expect((await next.restoreSession())?.userId, accountA);
+    expect(paths.last, '/api/me');
+  });
 
   test('signing out during device setup cancels the earlier login', () async {
     final delayed = _SlowDevice();
