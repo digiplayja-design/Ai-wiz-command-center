@@ -3716,7 +3716,7 @@ app.get("/api/health", (req, res) => {
     inventory: {version:1,search:true,stockLedger:true,serialTracking:true,orders:true,pictureRecognition:true},
     cyberDefender: {version:1,quickChecks:true,privateReports:true,safetyChecklist:true,incidentGuides:true},
     studyStudio: {version:1,savedProgress:true,flashcards:true,practiceQuiz:true},
-    appStudio: {version:2,interactivePreview:true,savedProjects:true,versionHistory:true,webExport:true,
+    appStudio: {version:3,buildModes:['quick','professional','autonomous'],interactivePreview:true,savedProjects:true,versionHistory:true,webExport:true,
       hostedCustomerPortals:true,sharedRecords:true,privateUploads:true},
     social: {version:3,callRecovery:true,callHistory:true,
       discover:{videos:true,newsConfigured:Boolean(process.env.OPENAI_API_KEY),maxVideoSeconds:60,maxUploadMB:50},
@@ -5388,7 +5388,8 @@ app.get("/api/korlix/jobs/:jobId", async (req, res) => {
 
 // KORLIX_MUSIC_STUDIO_V2
 registerMusicStudio(app, {database:supabaseAdmin,requireUser});
-registerAppStudio(app,{database:supabaseAdmin,requireUser,
+const appStudio = registerAppStudio(app,{database:supabaseAdmin,requireUser,
+ clientFactory:()=>new OpenAI({apiKey:process.env.OPENAI_API_KEY,maxRetries:0}),
  aiAccess:async user=>{
   if(!process.env.OPENAI_API_KEY)return {allowed:false,status:503,reason:'KORLIX app design is temporarily unavailable.'};
   const profile=await getOrCreateProfile(user),usageCounter=await getOrCreateUsageCounter(user.id);
@@ -5397,6 +5398,8 @@ registerAppStudio(app,{database:supabaseAdmin,requireUser,
   return {...checkUsageAllowed({profile,usageCounter,creditsNeeded:1}),status:429,usageId:usageCounter.id,creditLimit:limits.dailyCreditLimit,requestLimit:limits.dailyRequestLimit};
  },generate:data=>generateSpec({...data,client:new OpenAI({apiKey:process.env.OPENAI_API_KEY,maxRetries:0})}),
 });
+process.once('SIGTERM',appStudio.stop);
+process.once('SIGINT',appStudio.stop);
 registerCyberDefender(app,{database:supabaseAdmin,requireUser,
  aiAccess:async user=>{
   if(!process.env.OPENAI_API_KEY)return {allowed:false,status:503,reason:'KORLIX security review is temporarily unavailable.'};

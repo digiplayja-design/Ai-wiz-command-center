@@ -112,7 +112,7 @@ export function stripeProvider(config, { fetcher = fetch, requestTimeoutMs = 150
     if (
       !id(s.id, "cs") ||
       s.client_reference_id !== pay.booking_id ||
-      s.metadata?.korlix_booking !== pay.booking_id ||
+      s.metadata?.[pay.studio ? "korlix_studio" : "korlix_booking"] !== pay.booking_id ||
       s.mode !== "payment" ||
       s.livemode !== pay.livemode ||
       s.currency !== pay.currency ||
@@ -317,7 +317,7 @@ export function stripeProvider(config, { fetcher = fetch, requestTimeoutMs = 150
         await api("/checkout/sessions", pay.account_id, {
           method: "POST",
           wire,
-          key: "korlix-scheduling-checkout-" + pay.booking_id,
+          key: (pay.studio ? "korlix-studio-checkout-" : "korlix-scheduling-checkout-") + pay.booking_id,
         }),
         pay,
       );
