@@ -143,6 +143,12 @@ export function createContactStore(db) {
         version,
       );
     },
+    async contactList(u, contacts, apply) {
+      const result = await db.rpc('korlix_contacts_list_v1', { p_user_id: u, p_contacts: contacts, p_apply: apply });
+      if (['40001', '23505', '40P01'].includes(result.error?.code))
+        fail('A contact changed since your preview. Refresh the preview and review your list again.', 409, 'CONTACT_IMPORT_CHANGED');
+      return checked(result).data;
+    },
     async import(u, contacts) {
       return checked(
         await db.rpc("korlix_contacts_import_v1", {

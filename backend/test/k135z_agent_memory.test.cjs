@@ -4,12 +4,13 @@ const fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(require.resolve('../server.js'),'utf8');
 const user='11111111-1111-4111-8111-111111111111',agentId='custom_nova_test';
 const principal={tenantId:user,userId:user,agentId};
-async function fixture(){
+async function fixture({recordCount=34,contentCharacters=0}={}){
  const agents=await import('../korlix_live_convo_agents.js');
+ const {brainRuntimeContext}=await import('../brain_voice/context.mjs');
  const profile={user_id:user,agent_id:agentId,name:'NOVA',active:true,memory_enabled:true,
   deleted_at:null,configuration:{isCustom:true,mission:'Help with Aurora.',trainingInstructions:'Use clear, practical answers.'}};
- const memories=Array.from({length:34},(_,i)=>({user_id:user,agent_id:agentId,id:String(i),
-  content:`Approved project fact ${i}.`,kind:'fact',importance:3,active:true,enabled:true,
+ const memories=Array.from({length:recordCount},(_,i)=>({user_id:user,agent_id:agentId,id:String(i),
+  content:`Approved project fact ${i}.`.padEnd(contentCharacters,'x'),kind:'fact',importance:3,active:true,enabled:true,
   forgotten_at:null,deleted_at:null,expires_at:null}));
  memories.push(...[
   {...memories[0],user_id:'22222222-2222-4222-8222-222222222222',content:'OTHER_ACCOUNT_SECRET'},
@@ -33,7 +34,7 @@ async function fixture(){
  const start=source.indexOf('async function korlixLiveConvoBuildAgentRuntimeV1(');
  const end=source.indexOf('\nfunction korlixLiveConvoAgentInstructionsV1',start);
  const build=vm.runInNewContext(source.slice(start,end)+'\nkorlixLiveConvoBuildAgentRuntimeV1;',{
-  ...agents,korlixLiveConvoAgentPersistenceClientV1:()=>client,
+  ...agents,brainRuntimeContext,korlixLiveConvoAgentPersistenceClientV1:()=>client,
   korlixLiveConvoAgentTextV1:(v,n)=>String(v??'').trim().slice(0,n),
   korlixLiveConvoAgentModelProofV1:()=>({}),
  });
@@ -52,9 +53,30 @@ test('production wiring uses the shared Agent Hub loader and includes all 34 sav
  for(const read of f.reads){assert(read.filters.some(([k,v])=>k==='user_id'&&v===user));
   assert(read.filters.some(([k,v])=>k==='agent_id'&&v===agentId));}
 });
-test('LIVE CONVO keeps its existing default memory budget',async()=>{
- const f=await fixture(),r=await f.build({user:{id:user},agentId,characterName:'Nova',language:'English'});
- assert.equal(r.memoryCount,24);
+test('LIVE CONVO defaults to 100 memories within a 64,000-character budget',async()=>{
+ for(const contentCharacters of [500,1000]){
+  const f=await fixture({recordCount:101,contentCharacters});
+  const input={user:{id:user},agentId,characterName:'Nova',language:'English'};
+  const r=await f.build(input);
+  const explicit=await f.build({...input,memoryOptions:{maximumItems:100,maximumCharacters:64000}});
+  assert.equal(r.memoryCount,explicit.memoryCount);
+  assert.equal(r.instructions,explicit.instructions);
+  if(contentCharacters===500) assert.equal(r.memoryCount,100);
+  else assert(r.memoryCount>24&&r.memoryCount<100,'longer records respect the character budget');
+  assert(!r.instructions.includes('_SECRET'));
+ }
+});
+test('Brain+Voice and K135Z retain their explicit 48,000-character memory budgets',async()=>{
+ const f=await fixture({recordCount:101,contentCharacters:500});
+ const input={user:{id:user},agentId,characterName:'Nova',language:'English'};
+ const hub=await f.build(input);
+ const brain=await f.build({...input,brainVoice:true,memoryOptions:{maximumItems:100,maximumCharacters:48000}});
+ const memories=JSON.parse(brain.context).memories;
+ const workspace=await f.load();
+ assert.equal(hub.memoryCount,100);
+ assert(memories.length>24&&memories.length<hub.memoryCount);
+ assert.equal(memories.length,workspace.memoryCount);
+ assert(!brain.context.includes('_SECRET'));
 });
 test('Agent Hub edits, forget and memory off are reflected on the next reply',async()=>{
  const f=await fixture();await f.load();f.profile.configuration.trainingInstructions='Updated training';

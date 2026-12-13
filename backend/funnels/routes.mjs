@@ -33,6 +33,7 @@ import { registerGoogleCampaignLink } from './google_campaign_link.mjs';
 import { registerGoogleControls } from './google_controls.mjs';
 import { registerGooglePausedCreate } from './google_paused_create.mjs';
 import { registerGoogleAds } from './google_ads.mjs';
+import { registerSales } from './sales.mjs';
 import { registerInbox } from './inbox.mjs';
 import { registerRehearsal } from './rehearsal.mjs';
 import { registerLeadManagement } from './lead_management.mjs';
@@ -62,7 +63,7 @@ export async function generateFunnel(brief, environment=process.env) {
   try { return document(JSON.parse(result.output_text.replace(/^```(?:json)?\s*|\s*```$/g,''))); }
   catch { fail('KORLIX could not finish a valid draft. Your current page is unchanged. Try a more specific brief.',503); }
 }
-export function registerFunnels(app,{database,requireUser,store,followups,campaignStore,metaPreparationStore,googlePreparationStore,generateAdCopy,metaStore,metaProvider,metaDeliveryProvider,googleAdsStore,googleAdsProvider,googleUploadProvider,googleDeliveryProvider,rehearsalStore,imageStore,loadAgentProfile,generate=generateFunnel,environment=process.env,now=Date.now,autoStartScheduler=false,logger=console}={}) {
+export function registerFunnels(app,{database,requireUser,store,followups,campaignStore,metaPreparationStore,googlePreparationStore,generateAdCopy,metaStore,metaProvider,metaDeliveryProvider,googleAdsStore,googleAdsProvider,googleUploadProvider,googleDeliveryProvider,rehearsalStore,imageStore,loadAgentProfile,reviewSales,generate=generateFunnel,environment=process.env,now=Date.now,autoStartScheduler=false,logger=console}={}) {
   const media=imageStore??createImageStore(database);
   const persistence=store || (database?createFunnelStore(database):null);
   const followup=followups||createFunnelFollowups({database,loadAgentProfile,environment});
@@ -121,12 +122,13 @@ export function registerFunnels(app,{database,requireUser,store,followups,campai
   registerGoogleCreative(app,{base,owner,database,publicBase});
   registerGoogleKeywords(app,{base,owner,database,publicBase});
   registerGoogleTargeting(app,{base,owner,database,publicBase});
+  const sales=registerSales(app,{base,owner,database,environment,command,reviewSales});
   registerInbox(app,{base,owner,command});
   registerLeadManagement(app,{base,owner,command});
   registerCleanup(app,{base,owner,command,secret,now});
   registerRehearsal(app,{base,owner,database,rehearsalStore});
   app.get(base,owner(async(_q,r,u)=>{
-    const v=await command(u,'list');r.json({...v,funnels:v.funnels.map(present),ai_ready:!!environment.OPENAI_API_KEY,ai_daily_limit:v.unlimited===true?UNLIMITED_COMPATIBILITY_LIMIT:10});
+    const v=await command(u,'list');r.json({...v,sales_desk:true,funnels:v.funnels.map(present),ai_ready:!!environment.OPENAI_API_KEY,ai_daily_limit:v.unlimited===true?UNLIMITED_COMPATIBILITY_LIMIT:10});
   }));
   app.post(base,owner(async(q,r,u)=>r.status(201).json({funnel:present(await command(u,'create',null,{name:text(q.body?.name,100,true),slug:slug(q.body?.slug),document:document(q.body?.document)}))})));
   app.post(base+'/generate',owner(async(q,r,u)=>{
@@ -152,7 +154,7 @@ export function registerFunnels(app,{database,requireUser,store,followups,campai
     r.json({html:renderPage(d,{preview:true,imageSources})});
   }));
   const sign=payload=>createHmac('sha256',secret).update(payload).digest('hex');
-  const makeToken=(f,link=null)=>{const p=Buffer.from(JSON.stringify({s:f.slug,v:f.published_version,n:randomUUID(),t:now(),...(link?{a:link}:{})})).toString('base64url');return p+'.'+sign(p);};
+  const makeToken=(f,link=null,n=randomUUID())=>{const p=Buffer.from(JSON.stringify({s:f.slug,v:f.published_version,n,t:now(),...(link?{a:link}:{})})).toString('base64url');return p+'.'+sign(p);};
   const verify=(value,f,cookie)=>{
     if(typeof value!=='string' || value.length>1000 || cookie!==value) fail('Reload this page before submitting.');
     const [p,s,extra]=value.split('.'); const mac=sign(p);
@@ -203,13 +205,14 @@ export function registerFunnels(app,{database,requireUser,store,followups,campai
   app.get('/f/:slug',publicRoute(async(q,r)=>{
     const f=await command(null,'public',null,{slug:slug(q.params.slug),count:!q.query.received});
     const link=await attribution.resolve(f,q.query.kl);
-    const token=makeToken(f,link), utm={};for(const k of ['utm_source','utm_medium','utm_campaign','utm_content','utm_term']) utm[k]=text(typeof q.query[k]==='string'?q.query[k]:'',120);
+    const requestId=randomUUID(),token=makeToken(f,link,requestId), utm={};for(const k of ['utm_source','utm_medium','utm_campaign','utm_content','utm_term']) utm[k]=text(typeof q.query[k]==='string'?q.query[k]:'',120);
     r.set('Set-Cookie',`kf_${f.slug}=${token}; Path=/f/${f.slug}; HttpOnly; Secure; SameSite=Lax; Max-Age=1800`);
     const requestedReceipt=q.query.received==='1',nonce=requestedReceipt?receiptNonce(q,f.slug):null;
     const measurement=requestedReceipt?null:await intake.resolve(f,link,q.query,token);
     const receipt=nonce?await command(null,'receipt',null,{slug:f.slug,request_id:nonce}):null;
     if(requestedReceipt)r.set('X-Robots-Tag','noindex, nofollow');
-    r.type('html').send(renderPage(document(f.document),{action:`/f/${f.slug}/lead#contact`,stepAction:`/f/${f.slug}/step#contact`,token,utm,success:!!receipt,receipt,measurement,
+    const variant=!q.query.received&&q.method==='GET'?await sales.expose(f,requestId):{};
+    r.type('html').send(renderPage(document({...f.document,...variant}),{action:`/f/${f.slug}/lead#contact`,stepAction:`/f/${f.slug}/step#contact`,token,utm,success:!!receipt,receipt,measurement,
       error:requestedReceipt&&!receipt?'This receipt is unavailable or has expired. If you already submitted, contact the business before sending another inquiry.':'',mediaBase:`/f/${f.slug}/media`}));
   }));
   app.post('/f/:slug/step',express.urlencoded({extended:false,limit:'64kb'}),publicRoute(async(q,r)=>{

@@ -16,9 +16,11 @@ class Element{
  reportValidity(){return flatten(this).every(x=>!x.required||String(x.value).trim());}
 }
 const flatten=e=>[e,...e.children.flatMap(flatten)];
-async function fixture({role='customer',launch=true,failExchange=false,requestFailure=false,theme='light'}={}){
+async function fixture({role='customer',launch=true,failExchange=false,requestFailure=false,studio=null,theme='light'}={}){
  const id=randomUUID(),rid=randomUUID(),customerId=randomUUID(),body=new Element('body'),root=new Element('main');root.id='app';body.append(root);
  const portal={id,name:'<img src=x onerror=alert(1)> Example team',description:'<script>bad()</script> Welcome',theme,accent:'#872ed1',role,payment_url:'https://pay.example.test/customer'};
+ if(studio){portal.project_version=2;portal.payment_url='';}
+ const saved=[];
  const calls=[],replaced=[],requests=[{id:rid,customer_id:customerId,customer_email:'customer@example.test',title:'Leaking tap',description:'Please check the kitchen tap',status:'open',version:1,created_at:'2026-10-01T12:00:00Z',updated_at:'2026-10-01T12:00:00Z'}],messages=[],files=[];
  const config=new Element('script',JSON.stringify({id,signInUrl:'https://www.korlixdeveloper.com/app/?app_portal='+id}));config.id='portal-config';body.append(config);
  const document={body,documentElement:new Element('html'),getElementById:key=>flatten(body).find(x=>x.id===key)||null,createElement:t=>new Element(t)};
@@ -27,6 +29,9 @@ async function fixture({role='customer',launch=true,failExchange=false,requestFa
  const fetch=async(url,opts)=>{calls.push({url,opts});const path=url.replace('/api/app-studio/portals/'+id+'/runtime',''),data=opts.body&&! (opts.body instanceof Form)?JSON.parse(opts.body):null;let status=200,result={};
   if(path==='/exchange'){if(failExchange){status=403;result={error:'This launch link expired.'};}else result={portal,token:'t'.repeat(43)};}
   else if(path==='')result={portal,requests};
+  else if(path==='/studio')result=studio;
+  else if(path==='/records/contacts'){if(opts.method==='POST')saved.push(data);result={design:2,rows:saved};}
+  else if(path.endsWith('/checkout'))result=opts.method==='POST'?{state:'pending',amount:500,product:'Visit',live:false,url:'https://checkout.stripe.com/test'}:{state:'paid',amount:500,product:'Visit',live:false};
   else if(path==='/requests'&&opts.method==='POST'){if(failCreate){failCreate=false;status=503;result={error:'Connection interrupted. Retry this request.'};}else{const r={...requests[0],id:data.request_key,title:data.title,description:data.description};requests.push(r);result={request:r};}}
   else if(path.endsWith('/messages'))messages.push({id:data.request_key,body:data.body,author_role:role,created_at:'2026-10-01T13:00:00Z'});
   else if(path.endsWith('/status')){Object.assign(requests.find(r=>path.includes(r.id)),{status:data.status,version:2});}
@@ -46,3 +51,21 @@ test('failed request retains entered values and retry reuses the same operation 
 test('staff can change status and customer runtime has no staff controls',async()=>{const c=await fixture();await c.click('Open request');assert(!c.text().includes('Save status'));assert(!c.text().includes('Delete request'));const s=await fixture({role:'staff'});await s.click('Open request');s.find('select').value='completed';await s.click('Save status');assert.equal(s.requests[0].status,'completed');assert(s.text().includes('Completed'));});
 test('request deletion requires explicit confirmation and uses current version',async()=>{const f=await fixture({role:'owner'});await f.click('Open request');await f.click('Delete request');assert(f.text().includes('This cannot be undone'));assert.equal(f.calls.filter(x=>x.opts.method==='DELETE').length,0);await f.click('Confirm');assert.equal(f.requests.length,0);const d=f.calls.find(x=>x.opts.method==='DELETE');assert.deepEqual(JSON.parse(d.opts.body),{version:1,confirmed:true});});
 test('search and external checkout explain the supported workflow; logout revokes the scoped session',async()=>{const f=await fixture({theme:'dark'});const pay=f.find('a','Open external checkout');assert.equal(pay.rel,'noopener noreferrer');assert(f.text().includes('payment status is not tracked here'));const search=f.find('input');search.value='not present';await search.emit('input');assert(f.text().includes('No matching requests'));await f.click('Sign out of portal');assert(f.calls.some(x=>x.url.endsWith('/logout')));assert(f.text().includes('You have signed out'));assert(!f.text().includes('Leaking tap'));});
+
+test('staff can use an approved data form and a published booking link',async()=>{
+ const f=await fixture({role:'staff',studio:{design:2,booking:'https://app.test/book/abc123',collections:[
+  {id:'contacts',label:'Contacts',singular:'Contact',fields:[{id:'name',label:'Name',type:'text',required:true}]}
+ ]}});
+ assert.equal(f.find('a','Book with 2MEETU').href,'https://app.test/book/abc123');
+ await f.click('Contacts');await f.click('Add Contact');f.field('Name *').value='Avery';await f.submit();
+ assert.ok(f.text().includes('Name · Avery'));
+ assert.ok(f.calls.some(q=>q.opts.method==='POST'&&q.url.endsWith('/records/contacts')));
+});
+test('customer initiates checkout and separately checks the verified result',async()=>{
+ const f=await fixture({studio:{version:1,product:'Visit',amount:500,live:false}});
+ await f.click('Open request');
+ assert.ok(!f.calls.some(q=>q.url.endsWith('/checkout')));
+ await f.click('Checkout · Test · Visit · $5.00');
+ assert.equal(f.find('a','Continue to Stripe').href,'https://checkout.stripe.com/test');
+ await f.click('Check payment');assert.ok(f.text().includes('Visit · $5.00 · Paid'));
+});

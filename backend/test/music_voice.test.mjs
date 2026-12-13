@@ -1,3 +1,4 @@
+import {isBrainVoice} from '../brain_voice/models.mjs';
 import riciVoice from '../voice/rici_pronunciation.cjs';
 const {riciRealtimeInstructions} = riciVoice;
 import test from 'node:test';
@@ -157,8 +158,8 @@ test('real session configuration preserves language, accent and ordinary/bookkee
   const end = source.indexOf('// KORLIX_LIVE_CONVO_BUILD129_LIMITS_BEGIN', start);
   assert(start >= 0 && end > start);
   let genericCalls = 0;
-  const make = languageOverride => new Function('riciRealtimeInstructions', 'musicVoiceInstructions', 'bookkeepingVoiceInstructions', 'korlixLiveConvoEnvStringV1', 'korlixLiveConvoModelV1', 'korlixLiveConvoAccentInstructionV1', 'korlixLiveConvoAgentInstructionsV1', 'korlixLiveConvoReasoningEffortV1', 'korlixLiveConvoVoiceV1', source.slice(start, end) + '; return korlixLiveConvoSessionConfigV1;')(
-    riciRealtimeInstructions, musicVoiceInstructions, bookkeepingVoiceInstructions,
+  const make = languageOverride => new Function('isBrainVoice', 'riciRealtimeInstructions', 'musicVoiceInstructions', 'bookkeepingVoiceInstructions', 'korlixLiveConvoEnvStringV1', 'korlixLiveConvoModelV1', 'korlixLiveConvoAccentInstructionV1', 'korlixLiveConvoAgentInstructionsV1', 'korlixLiveConvoReasoningEffortV1', 'korlixLiveConvoVoiceV1', source.slice(start, end) + '; return korlixLiveConvoSessionConfigV1;')(
+    isBrainVoice, riciRealtimeInstructions, musicVoiceInstructions, bookkeepingVoiceInstructions,
     (key, fallback) => key === 'KORLIX_LIVE_CONVO_LANGUAGE' && languageOverride ? languageOverride : fallback,
     () => 'fixture-model', () => 'Keep the selected accent.', () => { genericCalls++; return 'Ordinary agent instructions.'; }, () => 'low', () => 'fixture-voice',
   );

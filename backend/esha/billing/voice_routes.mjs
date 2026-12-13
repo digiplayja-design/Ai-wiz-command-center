@@ -218,6 +218,9 @@ export function createEshaVoice({database, store, requireUser, billing, environm
   }
   async function status(user, providerName, refresh = false) {
     requireVerifiedUser(user); productFor(providerName);
+    // Allow the app to show the paused state before voice tables are installed.
+    if (!ready()) return {...voiceStatus({...configuration(), voiceEnabled: false}, {}),
+      unavailabilityReason: 'voice_not_configured'};
     if (refresh) await billing?.refresh(user.id);
     const snapshot = await ledger.snapshot(user.id);
     const startBudget = snapshot.usage?.voiceStarts;

@@ -1,3 +1,4 @@
+import {validLiveId,closeLive} from '../../voice/gpt_live.mjs';
 import {fail,UUID} from '../../web_billing/core.mjs';
 import {BRAIN_CATALOG,brainAccountId,productFor} from './catalog.mjs';
 import {brainProviders} from './providers.mjs';
@@ -77,6 +78,12 @@ export function createBrainBilling({database,requireUser,environment=process.env
     });
   }
   async function hangup(session) {
+    if (session.provider_stopped) return;
+    if (validLiveId(session.call_id)) {
+      await closeLive(session.call_id,environment.OPENAI_API_KEY,fetcher);
+      if(session.id&&session.user_id)await call(session.user_id,'stopped',{sessionId:session.id});
+      return;
+    }
     if(!/^rtc_[a-zA-Z0-9_-]{1,160}$/.test(session.call_id||''))return;
     const response=await fetcher(`https://api.openai.com/v1/realtime/calls/${session.call_id}/hangup`,{method:'POST',headers:{Authorization:`Bearer ${environment.OPENAI_API_KEY}`},signal:AbortSignal.timeout(10000),redirect:'error'});
     if(!response.ok&&![404,409,410].includes(response.status))fail('Could not confirm that voice stopped. Please retry.',502);
@@ -93,6 +100,11 @@ export function createBrainBilling({database,requireUser,environment=process.env
     const reservation=await call(user.id,'reserve');
     req.korlixBrainMeter={userId:user.id,sessionId:reservation.sessionId};
     return {sessionId:reservation.sessionId,reservation,limits:{tier:'brain',monthlySeconds:3600,maxSessionSeconds:reservation.maxSessionSeconds,maxResponses:10000}};
+  }
+  async function startedLive(req,callId) {
+    const meter=req.korlixBrainMeter;
+    if (!meter || !validLiveId(callId)) fail('Invalid GPT-Live connection.',502);
+    await call(meter.userId,'start',{sessionId:meter.sessionId,callId});
   }
   async function started(req,providerResponse) {
     const meter=req.korlixBrainMeter;if(!meter)return;
@@ -129,5 +141,5 @@ export function createBrainBilling({database,requireUser,environment=process.env
   }
   const meterTimer=autoStart?setInterval(()=>void tick(),5000):null;meterTimer?.unref();
   const storeTimer=autoStart?setInterval(()=>void syncDue(),60000):null;storeTimer?.unref();
-  return {enabled,register,reserve,started,usage,end,sync,tick,syncDue,stop(){clearInterval(meterTimer);clearInterval(storeTimer);}};
+  return {enabled,register,reserve,started,startedLive,usage,end,sync,tick,syncDue,stop(){clearInterval(meterTimer);clearInterval(storeTimer);}};
 }

@@ -1,3 +1,4 @@
+import {registerPortalData} from './data.mjs';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import multer from 'multer';
@@ -48,6 +49,7 @@ export function registerAppPortals(app,{database,storageDatabase=database,requir
  app.delete(base+'/portals/:id/invites/:inviteId',route(async(q,r,u)=>{confirmed(q);await call(u.id,'invite_revoke',uuid(q.params.id),{invite_id:uuid(q.params.inviteId)});r.json({revoked:true});}));
  app.delete(base+'/portals/:id/members/:userId',route(async(q,r,u)=>{confirmed(q);await call(u.id,'member_remove',uuid(q.params.id),{user_id:uuid(q.params.userId)});r.json({removed:true});}));
  app.post(base+'/portals/:id/session',route(async(q,r,u)=>{const id=uuid(q.params.id),token=randomBytes(32).toString('base64url');await call(u.id,'launch',id,{auth_session_id:authSession(q),token_hash:hash(token)});r.json({launch_url:publicRoot+'/portals/'+id+'/#launch='+token,expires_in:60});}));
+ registerPortalData(app,{runtime,route,database,publicRoot});
  app.post(runtime+'/exchange',route(async(q,r)=>{const token=randomBytes(32).toString('base64url'),d=await call(null,'exchange',uuid(q.params.id),{session_hash:hash(code(q.body?.code)),token_hash:hash(token)});r.json({...d,token});},{publicAction:true}));
  app.post(runtime+'/logout',route(async(q,r,_u,sh)=>r.json(await sessionCall(q,sh,'logout')),{session:true}));
  app.get(runtime,route(async(q,r,_u,sh)=>r.json(await sessionCall(q,sh,'requests')),{session:true}));

@@ -48,8 +48,8 @@ test.before(async()=>{
   db=new PGlite();
   await db.exec('create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users(id uuid primary key);');
   const files=(await readdir(new URL('../../supabase/migrations/',import.meta.url))).filter(file=>
-    /_esha_(store_billing|provider_attempt_budget|live_voice_ledger|sol_deep_attempts)\.sql$/.test(file)).sort();
-  assert.equal(files.length,4);
+    /_esha_(store_billing|provider_attempt_budget|live_voice_ledger|sol_deep_attempts|astra_compatibility)\.sql$/.test(file)).sort();
+  assert.equal(files.length, 5);
   for(const file of files){
     try{await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));}
     catch(error){throw new Error(`${file}: ${error.message} at SQL character ${error.position}`);}
@@ -322,6 +322,18 @@ test('consented delegation maps one immutable consultation identity; cancelled v
 
 function solAttempt(id,hash){return {request_id:id,input_hash:hash,request_hash:digest('sol-request'),model:'gpt-6.1-sol',
   reasoning_effort:'high',input_tokens:1000,max_input_tokens:8192,max_output_tokens:4096,trial_limit:3,monthly_limit:6};}
+
+test('current Astra keeps the max effort, output floor and single debit per question', async () => {
+  const hash = digest('standalone Astra question');
+  await billing(owner, 'reserve', {request_id: deepId, input_hash: hash});
+  const body = {...solAttempt(deepId, hash), model: 'gpt-6.3-astra', reasoning_effort: 'max', max_output_tokens: 32768};
+  for (const change of [{reasoning_effort: 'low'}, {max_output_tokens: 32767}, {model: 'unknown'}]) {
+    await assert.rejects(billing(owner, 'begin_provider_attempt', {...body, ...change}), {code: 'provider_budget_unconfigured'});
+  }
+  assert.equal((await billing(owner, 'begin_provider_attempt', body)).started, true);
+  assert.equal((await billing(owner, 'begin_provider_attempt', body)).started, false);
+  assert.equal((await db.query('select used from korlix_esha_provider_budgets')).rows[0].used, 1);
+});
 
 test('a paid Sol response completed after voice closes remains recoverable only through its owning session',async()=>{
   await start({deepThinkingConsent:true});

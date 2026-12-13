@@ -95,8 +95,8 @@ test.before(async () => {
   db = new PGlite();
   await db.exec('create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users(id uuid primary key); create table public.user_profiles(id uuid primary key,tier text);');
   const files = (await readdir(new URL('../../supabase/migrations/', import.meta.url)))
-    .filter(file => /_esha_(store_billing|provider_attempt_budget|live_voice_ledger|sol_deep_attempts)\.sql$/.test(file)).sort();
-  assert.equal(files.length, 4);
+    .filter(file => /_esha_(store_billing|provider_attempt_budget|live_voice_ledger|sol_deep_attempts|astra_compatibility)\.sql$/.test(file)).sort();
+  assert.equal(files.length, 5);
   for (const file of files) await db.exec(await readFile(new URL('../../supabase/migrations/' + file, import.meta.url), 'utf8'));
   await db.query('insert into auth.users values($1),($2)', [owner, other]);
   await db.query("insert into user_profiles values($1,'basic'),($2,'ultra')", [owner, other]);
@@ -115,6 +115,11 @@ test.after(async () => {await db?.close();});
 
 test('production creation stays disabled before reservation even with all flags set', async () => {
   const h = harness({productionConfiguration: true});
+  h.ledger.snapshot = async () => {throw new Error('Voice tables are not installed');};
+  const paused = await h.runtime.status(user, 'apple');
+  assert.equal(paused.voiceEnabled, false);
+  assert.equal(paused.unavailabilityReason, 'voice_not_configured');
+  assert.equal(paused.usage, undefined);
   await assert.rejects(h.runtime.start(user, input()), {code: 'voice_not_configured'});
   assert.equal(h.calls.create.length, 0);
   assert.equal((await db.query('select count(*) n from korlix_esha_voice_sessions')).rows[0].n, 0);

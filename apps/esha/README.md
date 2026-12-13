@@ -4,6 +4,25 @@ Esha is a standalone Flutter beauty consultant and personal collection app for
 makeup, lipstick, lip gloss, lashes, body wash and lotion. The native design uses
 the pink Korlix icon and the existing Esha visual direction.
 
+## Version 1.0.1 (8) — December 13, 2026
+
+This test candidate builds on 1.0.0 (7). Discover searches shades, finishes,
+textures and brands and can limit the price of each product. Saved looks
+retain makeup strength. Photos and landmarks stay on the device. A guided
+edit remains available to authorized members when live chat is unavailable.
+
+Regression tests cover offline edits, concurrent sync, checkout during account
+changes, chat recovery, voice lifecycle, collection limits and mobile navigation.
+Run the validation commands below. On a physical phone, check photo alignment,
+crop, compare, save and reopen a look. Use a test account and a second device
+to check sync after reconnecting and when both devices edit the collection.
+
+This branch includes server compatibility changes and a pending additive
+database migration. Deployment, verification of store products, service
+configuration and signed releases are separate steps. Keep paid calls disabled
+until the provider can enforce the approved duration limit. Older release
+checkpoints below describe historical uploads only.
+
 ## Native experience
 
 Discover, the routine planner, My Vanity and Try a Look require signed-in,

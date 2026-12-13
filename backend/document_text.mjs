@@ -18,6 +18,10 @@ export async function extractUploadedDocumentText(file) {
   if (kind === 'pdf' && buffer.subarray(0, 1024).indexOf('%PDF-') < 0) {
     throw failure('This file is not a readable PDF. Export it as a PDF and try again.');
   }
+  return documentWorker(buffer, kind);
+}
+
+export function documentWorker(buffer, kind, options = {}) {
   if (activeWorkers >= 2) {
     throw Object.assign(new Error('Document processing is busy. Please try again in a moment.'), { statusCode: 429 });
   }
@@ -26,7 +30,7 @@ export async function extractUploadedDocumentText(file) {
   // a deadline and an isolated heap. No file path or remote URL reaches the parser.
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./document_text_worker.mjs', import.meta.url), {
-      workerData: { kind, bytes: buffer },
+      workerData: { ...options, kind, bytes: buffer },
       resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16 },
     });
     activeWorkers++;
@@ -43,7 +47,7 @@ export async function extractUploadedDocumentText(file) {
         () => reject(error || failure('This document could not be read safely. Try a smaller PDF or DOCX file.')),
       );
     };
-    const timer = setTimeout(() => finish(failure('This document took too long to read. Try a smaller PDF or DOCX file.')), 15_000);
+    const timer = setTimeout(() => finish(failure('This document took too long to read. Try a smaller PDF or DOCX file.')), options.contactList ? 45_000 : 15_000);
     worker.once('message', result => result.ok
       ? finish(null, result.text)
       : finish(failure(result.message)));

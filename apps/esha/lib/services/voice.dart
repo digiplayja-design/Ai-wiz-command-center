@@ -255,14 +255,22 @@ class KorlixVoiceGateway implements VoiceGateway {
   KorlixVoiceGateway(this.api);
   final KorlixApi api;
   @override
-  Future<VoiceAvailability> availability() async => VoiceAvailability.fromJson(
-    await api.authenticated(
-      'GET',
-      '/api/esha/voice/status?provider=${api.provider}',
-      retryUnauthorized: true,
-    ),
-    DateTime.now().toUtc(),
-  );
+  Future<VoiceAvailability> availability() async {
+    try {
+      final status = await api.authenticated(
+        'GET',
+        '/api/esha/voice/status?provider=${api.provider}',
+        retryUnauthorized: true,
+      );
+      return VoiceAvailability.fromJson(status, DateTime.now().toUtc());
+    } on EshaException catch (error) {
+      // Older servers lack the status route. Keep session recovery separate.
+      if (error.status == 404 || error.code == 'voice_not_configured') {
+        return const VoiceAvailability(enabled: false, usage: null);
+      }
+      rethrow;
+    }
+  }
 
   String _path(String requestId) {
     if (!voiceRequestIdPattern.hasMatch(requestId)) {

@@ -21,7 +21,8 @@ function request(environment = proposed) {
 }
 
 test('no settings retain Astra/max and fail closed; the economical option requires explicit approval and every limit', () => {
-  assert.equal(nativeAiConfiguration({}).model, 'gpt-6-astra');
+  assert.equal(astra.TEXT_MODEL, 'gpt-6.3-astra');
+  assert.equal(nativeAiConfiguration({}).model, astra.TEXT_MODEL);
   assert.equal(nativeAiConfiguration({}).reasoningEffort, 'max');
   assert.equal(nativeAiConfigured({}), false);
   assert.equal(nativeAiConfigured(proposed), true);
@@ -103,13 +104,16 @@ test('incomplete economical output is rejected once without Astra fallback', asy
 });
 
 test('Astra remains max with its existing output floor, including callers outside Esha', async () => {
-  const environment = {...proposed, KORLIX_ESHA_TEXT_MODEL: 'gpt-6-astra', KORLIX_ESHA_REASONING_EFFORT: 'max',
+  const environment = {...proposed, KORLIX_ESHA_TEXT_MODEL: astra.TEXT_MODEL, KORLIX_ESHA_REASONING_EFFORT: 'max',
     KORLIX_ESHA_MAX_OUTPUT_TOKENS: '32768'};
   const bodies = [];
   const client = {responses: {create: async body => { bodies.push(body); return {status: 'completed'}; }}};
   await createEshaAi({environment, clientFactory: () => client}).generate(request(environment));
   await astra.createTextResponse(client, {model: 'gpt-6-luna', reasoning: {effort: 'low'}, max_output_tokens: 4096, input: 'Other Korlix app'});
+  await astra.createTextResponse(client, {input: 'Default Korlix model'});
+  assert.deepEqual(bodies.map(body => body.model), [astra.TEXT_MODEL, 'gpt-6-luna', astra.TEXT_MODEL]);
   for (const body of bodies) {
-    assert.equal(body.model, 'gpt-6-astra'); assert.equal(body.reasoning.effort, 'max'); assert.equal(body.max_output_tokens, 32768);
+    assert.equal(body.reasoning.effort, 'max');
+    assert.equal(body.max_output_tokens, 32768);
   }
 });

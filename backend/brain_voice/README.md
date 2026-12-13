@@ -1,3 +1,11 @@
+# Brain+Voice model contracts
+
+New Deep Think sessions default to `astra-6.3-max-v1`. Other supported choices are `sol-6.2-max-v1`, `terra-6.1-max-v1` and `luna-6-max-v1`. Each contract selects one model at maximum reasoning. A client must verify that profile on session setup and streamed answers. Earlier profiles remain bound to their original models.
+
+Use `rici-live-v1` for Realtime with memory. The separate `rici-duplex-v1` profile requires `X-Korlix-Voice-Engine: gpt-live-1.1` and an authenticated SDP request. It returns an SDP answer with the verified engine and the existing usage headers. Report cumulative usage with `voiceEngine` set to `gpt-live-1.1` every 12 seconds and on exit. Paid calls use server time. Keep the data channel open through `session.closed` or a bounded timeout. The server also ends expired and abandoned calls.
+
+## Historical releases
+
 # Live Conversation and Deep Think (build 9)
 
 `rici-live-v1` uses native `gpt-realtime-2.1` / low speech-to-speech replies with Marin. Ordinary turns bypass both transcript completion and `/api/brain-voice/turn`; that endpoint only executes the live memory tool against its original item-bound user transcript. It never sends a Live turn to Sol. Account context loads at connection, and successful tool output enters the live conversation. Reconnect to pick up external account edits.

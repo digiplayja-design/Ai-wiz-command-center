@@ -53,6 +53,9 @@ test.before(async () => {
   const attempts = files.find(file => /_esha_provider_attempt_budget\.sql$/.test(file));
   assert(attempts, 'The CLI-generated Esha provider-attempt migration must be present.');
   await db.exec(await readFile(new URL('../../supabase/migrations/' + attempts, import.meta.url), 'utf8'));
+  const updates = files.filter(file => /_esha_(live_voice_ledger|sol_deep_attempts|astra_compatibility)\.sql$/.test(file)).sort();
+  assert.equal(updates.length, 3);
+  for (const file of updates) await db.exec(await readFile(new URL('../../supabase/migrations/' + file, import.meta.url), 'utf8'));
   await db.query('insert into auth.users values($1),($2)', [owner, other]);
   await db.query("insert into user_profiles values($1,'basic'),($2,'ultra')", [owner, other]);
 });
@@ -464,10 +467,10 @@ test('attempt authorization cannot cross accounts or alter a reserved question o
   assert.equal((await db.query('select used from korlix_esha_provider_budgets')).rows[0].used, 1);
 });
 
-test('prepared Sol cannot pass the existing ledger model guard or consume an attempt before its follow-up migration', async () => {
+test('Sol cannot consume an attempt on an incompatible legacy allowance', async () => {
   await call(owner, 'apply', facts()); await call(owner, 'reserve', storedRequest);
   await assert.rejects(call(owner, 'begin_provider_attempt', attemptData({model: 'gpt-6.1-sol', reasoning_effort: 'high',
-    max_output_tokens: 4096})), {code: 'provider_budget_unconfigured'});
+    max_output_tokens: 4096})), {code: 'allowance_policy_mismatch'});
   assert.equal((await db.query('select count(*)::int count from korlix_esha_provider_attempts')).rows[0].count, 0);
   assert.equal((await db.query('select count(*)::int count from korlix_esha_provider_budgets')).rows[0].count, 0);
 });
@@ -485,6 +488,10 @@ test('the new migration conservatively preserves pre-existing period spending in
     await legacy.exec(await readFile(new URL('../../supabase/migrations/' + files.find(file => /_esha_provider_attempt_budget\.sql$/.test(file)), import.meta.url), 'utf8'));
     await legacy.exec('set role service_role');
     await prior('reserve', {...storedRequest, request_id: nextRequestId});
+    // The original attempts migration must still reject Sol before its follow-up migration.
+    await assert.rejects(legacy.query('select public.korlix_esha_begin_provider_attempt($1,$2)',
+      [owner, JSON.stringify(attemptData({request_id: nextRequestId, model: 'gpt-6.1-sol',
+        reasoning_effort: 'high', max_output_tokens: 4096}))]), /provider_budget_unconfigured/);
     const result = (await legacy.query('select public.korlix_esha_begin_provider_attempt($1,$2) result',
       [owner, JSON.stringify(attemptData({request_id: nextRequestId, monthly_limit: 1}))])).rows[0].result;
     assert.equal(result.exhausted, true);

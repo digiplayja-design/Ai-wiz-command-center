@@ -27,6 +27,8 @@ async function database(t){
  await db.exec('create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key);');
  await db.exec(await readFile(new URL('../../supabase/migrations/20261101113614_brain_voice_store_billing.sql',import.meta.url),'utf8'));
  await db.exec(await readFile(new URL('../../supabase/migrations/20261101145830_brain_voice_review_allowance.sql',import.meta.url),'utf8'));
+ await db.exec('create table public.korlix_live_convo_sessions(id uuid primary key)');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261212153333_korlix_gpt_live.sql',import.meta.url),'utf8'));
  await db.query('insert into auth.users values($1),($2)',[owner,other]);
  const call=async(actor,action,p={})=>(await db.query("select public.korlix_brain_billing_command($1,$2,$3) result",[actor,action,JSON.stringify(p)])).rows[0].result;
  return {db,call};
@@ -168,4 +170,25 @@ test('clients cannot read or grant review access and cannot forge a purchase sou
  }
  await db.exec('set role service_role');
  assert.equal((await call(owner,'snapshot')).reviewAccess,false);
+});
+
+test('GPT-Live uses the same paid ledger, releases unused seconds and closes only its own endpoint',async t=>{
+ const {call,db}=await database(t);
+ await call(owner,'apply',appleFacts(apple(),owner));
+ const calls=[], req={};
+ const billing=createBrainBilling({store:call,autoStart:false,environment:{KORLIX_BRAIN_BILLING_ENABLED:'true',OPENAI_API_KEY:'offline'},
+   fetcher:async(url)=>{calls.push(url);return new Response(null,{status:204});}});
+ const {sessionId}=await billing.reserve(req,{id:owner});
+ await assert.rejects(call(owner,'start',{sessionId,callId:'live_../../bad'}),/expired/);
+ await billing.startedLive(req,'live_valid_id');
+ await assert.rejects(call(other,'session',{sessionId}),/not found/);
+ await db.query("update korlix_brain_voice_sessions set started_at=now()-interval '9 seconds' where id=$1",[sessionId]);
+ const usage=await billing.usage(owner,{sessionId,durationSeconds:2500,ended:true});
+ assert.ok(usage.chargedSeconds>=9 && usage.chargedSeconds<=12);
+ assert.equal((await call(owner,'snapshot')).gasSeconds,3600-usage.chargedSeconds);
+ await billing.end(owner,sessionId);
+ assert.deepEqual(calls,['https://api.openai.com/v1/live/sessions/live_valid_id/hangup']);
+ assert.equal((await call(null,'stale_sessions')).length,0);
+ await db.exec('set role authenticated');
+ await assert.rejects(db.query('select * from public.korlix_gpt_live_calls'),/permission denied/);
 });

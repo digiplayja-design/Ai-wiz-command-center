@@ -51,7 +51,7 @@ test('Esha policy and deletion notices are public, readable HTML without account
       assert.match(html, /per-installation identifiers/);
       assert.match(html, /https:\/\/developers\.google\.com\/ml-kit\/android-data-disclosure/);
       assert.match(html, /does not mean the SDK sends no diagnostic data/);
-      assert.match(html, /Saving a look stores your shade, finish and lash choices, not the selfie or facial landmarks/);
+      assert.match(html, /Saving a look stores your shade, finish, lash choices and makeup strength/);
       assert.match(html, /Optional live voice, when enabled/);
       assert.match(html, /microphone audio and conversation transcripts are processed by Korlix and OpenAI/);
       assert.match(html, /Before each call<\/strong>, you must explicitly allow audio and conversation sharing/);

@@ -100,7 +100,7 @@ export function registerContactsCrm(
         emailAgentId:
           binding.configured && binding.ownerUid === u ? binding.agentId : null,
         outboundCallingEnabled: false,
-        imports: ["csv", "tsv", "xlsx", "vcf", "json", "phone_picker"],
+        imports: ["csv", "tsv", "xlsx", "xls", "xlsm", "ods", "odt", "pdf", "doc", "docx", "txt", "vcf", "vcard", "json", "png", "jpg", "jpeg", "phone_picker"],
         spreadsheetMapping: true,
       }),
     ),
@@ -117,7 +117,22 @@ export function registerContactsCrm(
   );
   app.post(
     base + "/imports/preview",
-    route(async (req, res) => res.json(await previewImport(req.body || {}))),
+    route(async (req, res, u) => {
+      const preview = await previewImport(req.body || {});
+      if (req.body?.mode === 'merge' && req.body.source === 'spreadsheet') {
+        const matches = await persistence.contactList(u, preview.contacts, false);
+        if (!Array.isArray(matches) || matches.length !== preview.contacts.length) throw Error('Incomplete CRM preview');
+        const owners = new Set(), repeated = new Set();
+        for (const { id } of matches) {
+          if (id && owners.has(id)) repeated.add(id);
+          if (id) owners.add(id);
+        }
+        preview.contacts = preview.contacts.map((c, i) => ({ ...c,
+          _match: repeated.has(matches[i].id) ? {action:'conflict'} : matches[i] }));
+        preview.merge = true;
+      }
+      res.json(preview);
+    }),
   );
   app.post(
     base + "/imports/email-preview",
@@ -139,6 +154,11 @@ export function registerContactsCrm(
       if (!Array.isArray(rows) || !rows.length || rows.length > 1000)
         fail("Choose between 1 and 1,000 contacts.");
       const contacts = rows.map((c) => normalizeContact(c, { imported: true }));
+      if (req.body.mode === 'merge') {
+        if (rows.some(c => c.source !== 'spreadsheet' || !['create','update','unchanged'].includes(c._match?.action)))
+          fail('Refresh the list preview and select contacts that are ready to save.');
+        return res.json(await persistence.contactList(u, contacts.map((c, i) => ({ ...c, _match: rows[i]._match })), true));
+      }
       res.json(await persistence.import(u, contacts));
     }),
   );

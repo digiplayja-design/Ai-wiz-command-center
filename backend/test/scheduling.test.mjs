@@ -490,7 +490,9 @@ test("public HTTP booking requires a bound cookie, reviewed fields and questions
   );
   assert.equal(forged.status, 403);
 });
-test("DST spring gaps, fall repeated hours and fractional zones produce unique real instants", async () => {
+test("DST spring gaps, fall repeated hours and fractional zones produce unique real instants", async (t) => {
+  // Keep both fixture transitions inside the 365-day booking window.
+  t.mock.timers.enable({apis: ["Date"], now: Date.parse("2026-10-15T12:00:00Z")});
   const u = await user(),
     p = (await owner(u, "dashboard")).profile;
   await owner(u, "save_profile", null, {

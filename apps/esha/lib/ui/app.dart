@@ -829,7 +829,17 @@ class _ConsultScreenState extends State<ConsultScreen> {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ],
-          if (!c.purchases.canConsult)
+          if (!c.purchases.canConsult) ...[
+            const SizedBox(height: 10),
+            Text(
+              c.purchases.membership.remaining == 0
+                  ? 'You’ve used your consultations for this period.'
+                  : 'Live chat is unavailable right now.',
+            ),
+            TextButton(
+              onPressed: () => setState(() => live = false),
+              child: const Text('Use the guided edit'),
+            ),
             TextButton(
               onPressed: widget.onMembership,
               child: Text(
@@ -838,6 +848,7 @@ class _ConsultScreenState extends State<ConsultScreen> {
                     : 'View membership & allowance',
               ),
             ),
+          ],
         ],
       ),
     ),

@@ -161,7 +161,17 @@ void main() {
     expect(find.text('12 of 12 products'), findsOneWidget);
     expect(tester.widget<TextField>(search).controller!.text, isEmpty);
     await _tab(tester, 'Ask Esha', 1);
-    await _tapVisible(tester, find.widgetWithText(ChoiceChip, 'Chat with Esha'));
+    await _tapVisible(
+      tester,
+      find.widgetWithText(ChoiceChip, 'Chat with Esha'),
+    );
+    expect(find.text('Live chat is unavailable right now.'), findsOneWidget);
+    await _tapVisible(tester, find.text('Use the guided edit'));
+    expect(find.text('What are we creating?'), findsOneWidget);
+    await _tapVisible(
+      tester,
+      find.widgetWithText(ChoiceChip, 'Chat with Esha'),
+    );
     await _tab(tester, 'Discover', 0);
     await _tapVisible(tester, find.text('Find my beauty edit'));
     expect(find.text('What are we creating?'), findsOneWidget);

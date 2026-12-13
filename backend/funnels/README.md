@@ -2276,3 +2276,7 @@ Standing user authorization covers routine public code/tests/docs, migrations an
 ## K189 — Google API compatibility
 
 See [Cloud project access and versioned Search language creation](../../docs/K189_GOOGLE_API_COMPATIBILITY.md) for the new explicit access-model gate, historical snapshot handling, migration and deferred provider setup.
+
+## Sales desk, Results and A/B testing
+
+See the [revised sales funnel plan](../../docs/SALES_FUNNEL_RELEASE.md) for the owner workflow, reporting definitions, live test behavior and rollout order. The server extends the existing Enterprise routes with a shared inbox version, optional NOVA coaching, owner-approved team handoffs, linked bookings and form-bound experiments.

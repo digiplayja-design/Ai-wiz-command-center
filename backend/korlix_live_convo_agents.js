@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // KORLIX_LIVE_CONVO_TRAINABLE_AGENTS_BUILD131_BEGIN
 
 const KORLIX_AGENT_TOOL_IDS = new Set([
@@ -1093,18 +1095,90 @@ function korlixAgentVersionSnapshot(profile) {
       ),
   };
 }
+// Query context stays inside this process; it is never part of a public memory.
+// The runtime view/instructions select a second time, so retain an already
+// ranked array's order instead of reverting to importance/recency.
+const korlixAgentRuntimeMemoryQueriesV1 = new WeakMap();
+const KORLIX_AGENT_MEMORY_SEARCH_TERM_LIMIT = 6;
+const KORLIX_AGENT_MEMORY_SEARCH_ROW_LIMIT = 64;
+const KORLIX_AGENT_MEMORY_SEARCH_STOP_WORDS = new Set((
+  "a an and are as at be been but by can could did do does for from had has have " +
+  "how i in is it its me my of on or our please she should show tell that the " +
+  "their them there these they this those to us was we were what when where " +
+  "which who why will with would you your find give get about regarding " +
+  "know need want nova rici memory memories remember information info details " +
+  "file files workbook workbooks spreadsheet spreadsheets excel sheet sheets " +
+  "worksheet worksheets source row rows column columns data job jobs asset " +
+  "assets id ids number numbers record records status notes note"
+).split(/\s+/));
+
+function korlixAgentMemorySearchTokensV1(value) {
+  return String(value || "").normalize("NFKC").toLowerCase()
+    .match(/[\p{L}\p{N}]+(?:[-_./][\p{L}\p{N}]+)*/gu) || [];
+}
+
+function korlixAgentMemorySearchTermsV1(queryText) {
+  const text = typeof queryText === "string" ? queryText.slice(0, 2000) : "";
+  return [...new Set(korlixAgentMemorySearchTokensV1(text))]
+    .filter(term => term.length <= 80 &&
+      (term.length >= 2 || /\d/u.test(term)) &&
+      !KORLIX_AGENT_MEMORY_SEARCH_STOP_WORDS.has(term))
+    .sort((left, right) => Number(/\d/u.test(right)) - Number(/\d/u.test(left)) ||
+      right.length - left.length)
+    .slice(0, KORLIX_AGENT_MEMORY_SEARCH_TERM_LIMIT);
+}
+
+function korlixAgentMemorySearchBodyV1(memory) {
+  // Repeated workbook headers, cell addresses and provenance must not make
+  // every chunk appear relevant to a question about one job or asset.
+  return String(memory.content || "").split(/\r?\n/)
+    .filter(line => !/^\s*(?:Worksheet:|Column context\b|\[Source file:|Source file:|Workbook:|File:|Sheet:)/i.test(line))
+    .map(line => line.replace(/^\s*Row\s+\d+\s*:\s*/i, "")
+      .replace(/\b[A-Z]{1,3}\d+\s*=/g, ""))
+    .join("\n");
+}
+
+function korlixAgentMemoryRelevanceV1(memories, terms) {
+  const bodies = memories.map(memory => new Set(
+    korlixAgentMemorySearchTokensV1(korlixAgentMemorySearchBodyV1(memory)),
+  ));
+  const frequencies = new Map(terms.map(term => [
+    term, bodies.filter(tokens => tokens.has(term)).length,
+  ]));
+  return new Map(memories.map((memory, index) => {
+    const labelTokens = /^Spreadsheet\b/i.test(memory.label || "")
+      ? new Set() : new Set(korlixAgentMemorySearchTokensV1(memory.label));
+    let score = 0;
+    for (const term of terms) {
+      if (bodies[index].has(term)) {
+        score += /\d/u.test(term) ? 1000 :
+          4 * (1 + Math.log((memories.length + 1) / (frequencies.get(term) + 1)));
+      } else if (labelTokens.has(term)) {
+        score += /\d/u.test(term) ? 100 : 0.5;
+      }
+    }
+    return [memory, score];
+  }));
+}
+
 function korlixAgentRuntimeMemories(
   memories,
   {
     maximumItems = 24,
     maximumCharacters = 12000,
+    queryText,
   } = {},
 ) {
+  const inheritedQuery = korlixAgentRuntimeMemoryQueriesV1.get(memories);
+  const effectiveQuery = queryText === undefined ? inheritedQuery || "" : queryText;
+  const terms = korlixAgentMemorySearchTermsV1(effectiveQuery);
+  const preserveRanking = inheritedQuery !== undefined && effectiveQuery === inheritedQuery;
   const normalized = (
     Array.isArray(memories)
       ? memories
       : []
   )
+    .filter(memory => korlixAgentMemoryRowUsableV1(memory))
     .map(korlixAgentMemoryPublicView)
     .filter(
       (memory) =>
@@ -1113,7 +1187,10 @@ function korlixAgentRuntimeMemories(
         String(memory.content || "").trim(),
     );
 
-  normalized.sort((left, right) => {
+  const relevance = terms.length ? korlixAgentMemoryRelevanceV1(normalized, terms) : null;
+  if (!preserveRanking) normalized.sort((left, right) => {
+    const relevanceDifference = (relevance?.get(right) || 0) - (relevance?.get(left) || 0);
+    if (relevanceDifference !== 0) return relevanceDifference;
     const importanceDifference =
       Number(right.importance || 0) -
       Number(left.importance || 0);
@@ -1166,24 +1243,27 @@ function korlixAgentRuntimeMemories(
       continue;
     }
 
+    // Budget the serialized instruction line, including JSON escaping/tags.
     const estimatedCharacters =
-      String(memory.label || "").length +
-      String(memory.content || "").length +
-      64;
+      korlixAgentMemoryPromptLineV1(memory, result.length).length + 1;
 
     if (
       result.length >=
         Math.max(
           1,
           Number(maximumItems) || 24,
-        ) ||
-      characterCount + estimatedCharacters >
+        )
+    ) {
+      break;
+    }
+
+    if (characterCount + estimatedCharacters >
         Math.max(
           1000,
           Number(maximumCharacters) || 12000,
         )
     ) {
-      break;
+      continue;
     }
 
     seen.add(key);
@@ -1193,40 +1273,29 @@ function korlixAgentRuntimeMemories(
     result.push(memory);
   }
 
+  if (terms.length) korlixAgentRuntimeMemoryQueriesV1.set(result, effectiveQuery);
   return result;
+}
+
+function korlixAgentMemoryPromptLineV1(memory, index) {
+  return `${index + 1}. ${JSON.stringify({
+    kind: memory.kind,
+    label: memory.label || "",
+    content: memory.content,
+    tags: Array.isArray(memory.tags) ? memory.tags : [],
+    importance: memory.importance,
+    sensitive: memory.sensitive === true,
+  })}`;
 }
 
 function korlixAgentMemoryPromptLines(memories) {
   if (!memories.length) {
     return [
-      "No approved long-term memories are available for this agent yet.",
+      "No approved long-term memory records are included in this context.",
     ];
   }
 
-  return memories.map(
-    (memory, index) =>
-      `${index + 1}. ${JSON.stringify({
-        kind: memory.kind,
-
-        label:
-          memory.label ||
-          "",
-
-        content:
-          memory.content,
-
-        tags:
-          Array.isArray(memory.tags)
-            ? memory.tags
-            : [],
-
-        importance:
-          memory.importance,
-
-        sensitive:
-          memory.sensitive === true,
-      })}`,
-  );
+  return memories.map(korlixAgentMemoryPromptLineV1);
 }
 
 // KORLIX_LIVE_CONVO_CONVERSATIONAL_ALIAS_BUILD131_V1
@@ -1417,7 +1486,10 @@ function korlixAgentRuntimeInstructions({
     "# Approved Long-Term Memory Data",
 
     profile.memoryEnabled
-      ? "Use these user-approved records only when relevant. Avoid repeating sensitive facts unnecessarily."
+      ? "Use these user-approved records only when relevant. Avoid repeating sensitive facts unnecessarily. " +
+        "These are selected saved records within a context budget; the complete saved workbook or memory collection may contain more. " +
+        "Do not infer whole-workbook totals or that a record is absent from this selection. " +
+        "Claim complete coverage only when the included source rows explicitly establish it."
       : "Long-term memory is disabled for this agent.",
 
     ...(
@@ -3587,7 +3659,58 @@ async function korlixAgentLoadRuntimeMemoriesV1({
   agentId,
   maximumItems = 24,
   maximumCharacters = 12000,
+  queryText = "",
 }) {
+  const terms = korlixAgentMemorySearchTermsV1(queryText);
+  if (terms.length) {
+    const database = korlixAgentPersistenceRequiredV1(client);
+    const safeUserId = korlixAgentUserIdV1(userId);
+    const safeAgentId = korlixAgentStrictId(agentId);
+    const now = Date.now();
+    // Only this server-generated timestamp is interpolated into PostgREST's
+    // OR grammar. User search text is a typed plain-text-search value below.
+    const expiryFilter = `expires_at.is.null,expires_at.gt.${new Date(now).toISOString()}`;
+    const searches = terms.length > 1 ? [terms.join(" "), ...terms] : terms;
+    const groups = await Promise.all([
+      korlixAgentListMemoryRowsV1({
+        client: database, userId: safeUserId, agentId: safeAgentId,
+        includeInactive: false, maximumItems,
+      }),
+      ...searches.map(term => korlixAgentQueryV1(
+        database.from(KORLIX_AGENT_TABLES_V1.memories)
+          .select("*")
+          .eq("user_id", safeUserId)
+          .eq("agent_id", safeAgentId)
+          .eq("active", true)
+          .eq("enabled", true)
+          .is("forgotten_at", null)
+          .is("deleted_at", null)
+          .or(expiryFilter)
+          .textSearch("content", term, { type: "plain", config: "simple" })
+          .order("importance", { ascending: false })
+          .order("updated_at", { ascending: false })
+          .limit(KORLIX_AGENT_MEMORY_SEARCH_ROW_LIMIT),
+        "search the selected agent's private memories",
+      )),
+    ]);
+    const seen = new Set();
+    const memories = groups.flatMap(rows => Array.isArray(rows) ? rows : [])
+      .filter(row => {
+        // Verify the binding again before converting to the public projection,
+        // which intentionally omits the owner id and expiry fields.
+        if (row.user_id !== safeUserId || row.agent_id !== safeAgentId ||
+            !korlixAgentMemoryRowUsableV1(row, now)) return false;
+        if (row.id && seen.has(row.id)) return false;
+        if (row.id) seen.add(row.id);
+        return true;
+      })
+      .map(korlixAgentMemoryFromDatabaseRowV1)
+      .filter(Boolean);
+    return korlixAgentRuntimeMemories(memories, {
+      maximumItems, maximumCharacters, queryText,
+    });
+  }
+
   const memories =
     await korlixAgentListMemoriesV1({
       client,
@@ -3604,6 +3727,18 @@ async function korlixAgentLoadRuntimeMemoriesV1({
       maximumCharacters,
     },
   );
+}
+
+function korlixAgentSpreadsheetMemoryKeyV1(memory) {
+  if (!/^file_memory(?::[a-f0-9]{12,64})?$/i.test(memory.source || "") ||
+      !memory.tags.some(tag => /^ext_(?:xlsx|xls|csv)$/i.test(tag))) {
+    return null;
+  }
+  // The content has already passed the normal memory sanitizer. Include the
+  // source and exact normalized text so an edited row becomes a new memory,
+  // while approving the same extracted spreadsheet again is idempotent.
+  return `spreadsheet:${createHash("sha256")
+    .update(memory.source).update("\0").update(memory.content).digest("hex")}`;
 }
 
 // K136S-F5: this Symbol is an in-process capability, never an HTTP/body flag.
@@ -3718,7 +3853,7 @@ async function korlixAgentSaveMemoryV1({
   const memoryKey =
     korlixAgentMemoryKeyV1(
       body,
-    );
+    ) || (k136sInternal === true ? null : korlixAgentSpreadsheetMemoryKeyV1(memory));
 
   const previousRow = memoryKey
     ? await korlixAgentLoadMemoryRowByKeyV1({
