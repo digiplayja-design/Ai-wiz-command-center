@@ -98,6 +98,7 @@ flutter:
     - assets/onboarding/welcome-business-music-v3.wav
     - assets/fieldproof/
     - assets/logo_fonts/
+    - assets/appearance/materials.png
 
     - assets/meeting_copilot/korlix_logo.jpeg
 

@@ -57,7 +57,9 @@ class KorlixActionButton extends StatelessWidget {
       colorIdentity ?? label,
       icon: icon,
       destructive: accent == skin.danger,
-      themeId: skin.id,
+      // Grid tiles keep their feature identity in seasonal themes.
+      // Expanded actions (including social invitations) follow the page.
+      themeId: tile && !expand ? null : skin.id,
     );
     final tint = palette.start;
     final ink = enabled

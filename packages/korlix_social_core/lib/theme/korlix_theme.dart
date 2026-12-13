@@ -67,8 +67,8 @@ KorlixSkinPalette korlixSkinOf(BuildContext context) =>
     Theme.of(context).extension<KorlixPaletteExtension>()?.palette ??
     korlixSkinPaletteFor(kKorlixThemeNotifier.value);
 
-ThemeData korlixBuildTheme(String id) {
-  final skin = korlixSkinPaletteFor(id);
+ThemeData korlixBuildTheme(String id, {KorlixSkinPalette? palette}) {
+  final skin = palette ?? korlixSkinPaletteFor(id);
   final brightness = skin.isLight ? Brightness.light : Brightness.dark;
   final scheme =
       ColorScheme.fromSeed(
@@ -105,9 +105,12 @@ ThemeData korlixBuildTheme(String id) {
   final rounded = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(16),
   );
-  final primaryButton = korlixButtonColorsFor('Continue', themeId: skin.id);
-  final elevatedButton = korlixButtonColorsFor('Save', themeId: skin.id);
-  final actionInk = skin.id == 'christmas_red'
+  final custom = palette == null ? null : KorlixButtonColors(
+    id: skin.id, start: skin.primary, end: skin.primary, foreground: skin.textOnAccent,
+  );
+  final primaryButton = custom ?? korlixButtonColorsFor('Continue', themeId: skin.id);
+  final elevatedButton = custom ?? korlixButtonColorsFor('Save', themeId: skin.id);
+  final actionInk = palette != null || skin.id == 'christmas_red'
       ? skin.primary
       : skin.isLight
       ? const Color(0xFF254EAC)

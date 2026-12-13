@@ -64,7 +64,9 @@ class AppStudioScreen extends StatefulWidget {
     required this.ensureConsent,
     this.saveFile = saveBookkeepingFile,
     this.previewBuilder,
+    this.initialProject,
   });
+  final String? initialProject;
   final AppStudioClient client;
   final Future<bool> Function(BuildContext) ensureConsent;
   final AppFileSaver saveFile;
@@ -281,7 +283,7 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
   void initState() {
     super.initState();
     widget.client.onAccessDenied = _lock;
-    _load();
+    _load(startup: true);
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _poll());
   }
 
@@ -323,10 +325,15 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool startup = false}) async {
     try {
       final rows = await widget.client.list();
-      if (mounted && !_locked) setState(() => _projects = rows);
+      if (!mounted || _locked) return;
+      setState(() => _projects = rows);
+      final initial = widget.initialProject;
+      if (startup && initial != null && rows.any((row) => row['id'] == initial)) {
+        await _open(initial);
+      }
     } catch (e) {
       if (mounted && !_locked) setState(() => _error = e.toString());
     } finally {

@@ -18,6 +18,8 @@ import 'package:in_app_purchase_platform_interface/in_app_purchase_platform_inte
 // ignore: depend_on_referenced_packages
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:ai_wiz_command_center/main.dart' as app;
+import 'package:ai_wiz_command_center/theme/studio/look.dart';
+import 'package:ai_wiz_command_center/theme/studio/workspace.dart';
 import 'package:ai_wiz_command_center/contacts_crm/contacts_screen.dart';
 import 'package:ai_wiz_command_center/navigation/home_tool_finder.dart';
 import 'package:ai_wiz_command_center/theme/korlix_action_grid.dart';
@@ -113,6 +115,15 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      final look = HubLook(
+        layout: scenario == 'denied' ? HomeLayout.original : HomeLayout.everyday,
+        keys: switch (scenario) {
+          'failed' => KeyFinish.orbit,
+          'enterprise' => KeyFinish.neon,
+          'denied' => KeyFinish.porcelain,
+          _ => KeyFinish.crystal,
+        },
+      );
       final pending = Completer<http.Response>();
       final boundary = GlobalKey();
       final requests = <String>[];
@@ -126,7 +137,7 @@ void main() {
         () async {
           await tester.pumpWidget(
             MaterialApp(
-              theme: app.korlixBuildTheme('korlix_blue'),
+              theme: look.theme,
               builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(context).copyWith(
                   disableAnimations:
@@ -137,7 +148,7 @@ void main() {
               home: SocialAlertScope(
                 notifications: notifications,
                 routeObserver: RouteObserver<ModalRoute<dynamic>>(),
-                child: const app.CommandCenterScreen(),
+                child: HubLookScope(look: look, child: const app.CommandCenterScreen()),
               ),
             ),
           );
@@ -152,7 +163,7 @@ void main() {
           final businessLabels = tester
               .widgetList<KorlixActionButton>(find.descendant(
                 of: business,
-                matching: find.byType(KorlixActionButton),
+                matching: find.bySubtype<KorlixActionButton>(),
               ))
               .map((button) => button.label)
               .toList();
@@ -172,7 +183,7 @@ void main() {
           final personalLabels = tester
               .widgetList<KorlixActionButton>(find.descendant(
                 of: personal,
-                matching: find.byType(KorlixActionButton),
+                matching: find.bySubtype<KorlixActionButton>(),
               ))
               .map((button) => button.label)
               .toList();
@@ -187,7 +198,16 @@ void main() {
           await tester.ensureVisible(crm);
           await frames(tester);
           expect(crm.hitTestable(), findsOneWidget);
-          expect(find.text('CRM'), findsOneWidget);
+          final pinnedCrm = find.byKey(const ValueKey('pinned-contacts crm'));
+          expect(find.descendant(of: business, matching: find.text('CRM')), findsOneWidget);
+          if (look.layout == HomeLayout.original) {
+            expect(find.byType(StudioWorkspace), findsNothing);
+            expect(find.text('CRM'), findsOneWidget);
+          } else {
+            expect(pinnedCrm, findsOneWidget);
+            expect(find.descendant(of: pinnedCrm, matching: find.text('CRM')), findsOneWidget);
+            expect(find.text('CRM'), findsNWidgets(2));
+          }
           expect(find.text('Contacts CRM'), findsNothing);
           if (scenario == 'failed') {
             addTearDown(
@@ -240,9 +260,12 @@ void main() {
             await frames(tester);
             await tester.ensureVisible(crm);
           }
-          await tester.tap(crm);
+          final target = scenario == 'loading' ? pinnedCrm : crm;
+          await tester.ensureVisible(target);
+          await frames(tester);
+          await tester.tap(target);
           // A second tap before the transition cannot stack CRM routes.
-          await tester.tap(crm, warnIfMissed: false);
+          await tester.tap(target, warnIfMissed: false);
           await frames(tester);
           expect(find.byType(ContactsScreen), findsOneWidget);
           expect(requests.where((p) => p.endsWith('/counts')).length, 1);
@@ -260,7 +283,7 @@ void main() {
             await tester.tap(find.byTooltip('Back to Korlix'));
           }
           await frames(tester);
-          expect(crm.hitTestable(), findsOneWidget);
+          expect(target.hitTestable(), findsOneWidget);
           if (scenario == 'enterprise') {
             final search = find.byKey(const ValueKey('home-find-tool'));
             await tester.ensureVisible(search);

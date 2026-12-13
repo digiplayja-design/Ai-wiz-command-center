@@ -365,14 +365,18 @@ class KorlixThemeShortcuts extends StatelessWidget {
     required this.onSelect,
     required this.onPreview,
     this.onSkins,
+    this.palette,
+    this.extraColors = 0,
   });
   final String selectedId;
   final ValueChanged<String> onSelect;
   final VoidCallback onPreview;
   final VoidCallback? onSkins;
+  final KorlixSkinPalette? palette;
+  final int extraColors;
   @override
   Widget build(BuildContext context) {
-    final active = korlixSkinPaletteFor(selectedId);
+    final active = palette ?? korlixSkinPaletteFor(selectedId);
     return Material(
       color: active.panel.withValues(alpha: .94),
       shape: RoundedRectangleBorder(
@@ -397,7 +401,7 @@ class KorlixThemeShortcuts extends StatelessWidget {
                     'ultra_gold',
                   ].map((id) {
                     final skin = korlixSkinPaletteFor(id);
-                    final selected = skin.id == active.id;
+                    final selected = skin.id == selectedId;
                     return Tooltip(
                       message: skin.label,
                       child: Semantics(
@@ -449,7 +453,7 @@ class KorlixThemeShortcuts extends StatelessWidget {
               onPressed: onPreview,
               icon: const Icon(Icons.palette_outlined, size: 17),
               label: Text(
-                '${active.label} · ${korlixThemeIds.length} color themes',
+                '${active.label} · ${korlixThemeIds.length + extraColors} color themes',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: active.text, fontSize: 12),
               ),

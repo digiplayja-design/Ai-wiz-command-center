@@ -38,7 +38,12 @@ import 'music_studio/music_studio_screen.dart';
 import 'music_studio/music_voice.dart';
 import 'chat/chat_workspace.dart';
 import 'theme/korlix_theme.dart';
-import 'theme/korlix_default_appearance.dart';
+import 'theme/studio/keys.dart';
+import 'theme/studio/look.dart';
+import 'theme/studio/preferences.dart';
+import 'theme/studio/studio.dart';
+import 'theme/studio/surfaces.dart';
+import 'theme/studio/workspace.dart';
 import 'theme/korlix_christmas_greeting.dart';
 import 'theme/korlix_action_button.dart';
 import 'theme/korlix_action_grid.dart';
@@ -86,8 +91,6 @@ import 'input_tools/voice_composer.dart';
 import 'locator/locator_screen.dart';
 import 'theme/korlix_theme_picker.dart';
 import 'theme/korlix_screen_skin.dart';
-import 'theme/korlix_appearance_preferences.dart';
-import 'theme/korlix_appearance_picker.dart';
 import 'theme/korlix_screensaver_controller.dart';
 import 'billing/korlix_fixed_plan_bar.dart';
 import 'theme/korlix_smoke_screensaver.dart';
@@ -335,7 +338,7 @@ Future<void> main() async {
       ));
       WidgetsFlutterBinding.ensureInitialized();
       _installKorlixErrorSurface();
-      unawaited(restoreKorlixDefaultAppearance());
+      unawaited(hubAppearance.ready());
       _korlixPortalLaunchRequested =
           Uri.base.queryParametersAll.containsKey('app_portal');
       _korlixInitialPortalLaunch = captureKorlixPortalLaunch();
@@ -527,7 +530,7 @@ class CheeChaiCheeApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(listenable: kKorlixAccessibility, builder: (context, _) =>
-      KorlixThemeScope(builder: (context, theme) => MaterialApp(
+      HubThemeHost(builder: (context, theme) => MaterialApp(
       navigatorKey: _korlixNavigatorKey,
       // Invitation fragments are credentials for explicit acceptance, not
       // Flutter route names. Account sign-in always happens first.
@@ -2961,6 +2964,67 @@ class _KorlixSoundSettingsButton extends StatelessWidget {
   );
 }
 
+Future<String?> _suggestHubLook(BuildContext context, String command) async {
+  final account = kKorlixAuthRevision.value;
+  if (!await KorlixThirdPartyAiConsent.ensure(
+    context: context, featureName: 'Appearance Studio',
+    providers: {KorlixThirdPartyAiProvider.openAi},
+    dataCategories: {KorlixThirdPartyAiDataCategory.typedTextAndPrompts},
+  )) {
+    return null;
+  }
+  if (!context.mounted || account != kKorlixAuthRevision.value) return null;
+  final headers = await korlixAuthenticatedBackendHeaders();
+  if (!context.mounted || account != kKorlixAuthRevision.value) return null;
+  final response = await http.post(
+    _assertValidKorlixBackendUri('$kKorlixBackendBaseUrl/api/generate'),
+    headers: {...headers, 'Content-Type': 'application/json'},
+    body: jsonEncode({'command': command, 'language': 'en', 'source': 'appearance_studio',
+      'history': const [], 'mainChatMemory': false}),
+  ).timeout(const Duration(seconds: 120));
+  if (account != kKorlixAuthRevision.value) return null;
+  if (response.statusCode != 200) throw StateError('Theme suggestion unavailable');
+  return (jsonDecode(utf8.decode(response.bodyBytes)) as Map)['content'] as String;
+}
+
+Future<void> _openHubStudio(BuildContext context, {
+  required List<HomeToolEntry> tools, StudioPage start = StudioPage.buttons,
+}) async {
+  await hubAppearance.ready();
+  if (!context.mounted) return;
+  final picked = await Navigator.of(context).push<StudioSelection>(
+    MaterialPageRoute(fullscreenDialog: true, builder: (_) => AppearanceStudio(
+      start: start, tools: tools, suggest: _suggestHubLook,
+      initial: StudioSelection(hubAppearance.saved, hubAppearance.profiles),
+    )),
+  );
+  if (context.mounted && picked != null) {
+    await _saveHubLook(context, picked.look, profiles: picked.profiles);
+  }
+}
+
+Future<void> _saveHubLook(BuildContext context, HubLook look, {Map<String, HubLook>? profiles}) async {
+  final previous = hubAppearance.saved.color;
+  final account = kKorlixAuthRevision.value;
+  final saved = await hubAppearance.apply(look, profiles: profiles);
+  if (!identical(hubAppearance.saved, look)) return;
+  if (context.mounted) {
+    final active = hubAppearance.active;
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(
+      saved ? '${active.keys.title} · ${active.skinName} · ${active.palette.label} applied'
+          : 'Look applied for this session. Device storage could not save it.',
+    )));
+  }
+  // Only existing theme IDs may be synchronized. Individual looks stay local.
+  const remoteThemes = {'korlix_blue', 'matrix_green', 'ultra_gold', 'dark_crimson'};
+  if (account != kKorlixAuthRevision.value || previous == look.color || !remoteThemes.contains(look.color)) return;
+  try {
+    await http.post(_assertValidKorlixBackendUri('$kKorlixBackendBaseUrl/api/theme/set'),
+      headers: KorlixDeviceStore.headers(), body: jsonEncode({'theme': look.color}))
+      .timeout(const Duration(seconds: 10));
+  } catch (_) { /* The local appearance remains available offline. */ }
+}
+
 class KorlixAccountButton extends StatefulWidget {
   const KorlixAccountButton({super.key});
 
@@ -4652,35 +4716,13 @@ class _KorlixAccountButtonState extends State<KorlixAccountButton> {
     return korlixThemeLabelFor(theme);
   }
 
-  Future<void> _setTheme({required String theme, String? screenSkin}) async {
-    final previous = kKorlixThemeNotifier.value;
-    final choice = KorlixAppearanceChoice(theme, screenSkin ?? kKorlixScreenSkinNotifier.value);
-    final saving = kKorlixAppearancePreferences.apply(choice);
-    if (mounted) {
-      setState(() {});
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(SnackBar(content: Text('${korlixThemeLabelFor(choice.themeId)} · ${korlixScreenSkinLabel(choice.skinId)} applied')));
-    }
-    final saved = await saving;
-    if (!saved && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Look applied for this session. Device storage could not save it.')));
-    }
-    // New looks are stored on this device. Retain the existing remote sync only
-    // for IDs accepted by the current backend, without changing account policy.
-    const remoteThemes = {'korlix_blue', 'matrix_green', 'ultra_gold', 'dark_crimson'};
-    if (previous == choice.themeId || !remoteThemes.contains(choice.themeId) || kKorlixThemeNotifier.value != choice.themeId) return;
-    try {
-      await http.post(_assertValidKorlixBackendUri('$kKorlixBackendBaseUrl/api/theme/set'),
-        headers: KorlixDeviceStore.headers(), body: jsonEncode({'theme': choice.themeId}))
-        .timeout(const Duration(seconds: 10));
-    } catch (_) { /* The saved local appearance remains usable while offline. */ }
-  }
-
-  Future<void> _openThemePanel({required String currentTheme, String? currentTier}) async {
-    final selected = await showKorlixAppearancePicker(context);
-    if (selected != null && mounted) await _setTheme(theme: selected.themeId, screenSkin: selected.skinId);
-  }
+  Future<void> _openThemePanel({String? currentTier}) => _openHubStudio(
+    context,
+    tools: searchableHomeTools(
+      quickActionLabels: const [],
+      enterprise: currentTier?.trim().toLowerCase() == 'enterprise',
+    ),
+  );
 
   Future<void> _openAdPrivacyOptions() async {
     final revision = kKorlixAuthRevision.value;
@@ -4899,9 +4941,6 @@ class _KorlixAccountButtonState extends State<KorlixAccountButton> {
                     OutlinedButton.icon(
                       onPressed: korlixSoundAction(() => _openThemePanel(
                         currentTier: tier,
-                        currentTheme:
-                            (profile['preferred_theme'] ?? 'korlix_blue')
-                                .toString(),
                       )),
                       icon: const Icon(Icons.palette_outlined),
                       label: const Text('Themes & Screen Skins'),
@@ -5879,6 +5918,7 @@ class _CommandCenterScreenState extends State<CommandCenterScreen>
   bool _toolFinderOpening = false;
   bool _aiOutputReportBusy = false;
   final _commandPanelKey = GlobalKey();
+  final _composerFocus = FocusNode();
   bool _showSavedTopicsPanel = false;
   final ScrollController _savedTopicsScrollController = ScrollController();
   final TextEditingController _renameTopicController = TextEditingController();
@@ -6223,7 +6263,7 @@ class _CommandCenterScreenState extends State<CommandCenterScreen>
     }
   }
 
-  Future<void> _loadSavedKorlixTheme() => kKorlixAppearancePreferences.restore();
+  Future<void> _loadSavedKorlixTheme() => hubAppearance.ready();
 
   @override
   void dispose() {
@@ -6239,6 +6279,7 @@ class _CommandCenterScreenState extends State<CommandCenterScreen>
     _renameTopicController.dispose();
     _savedTopicsScrollController.dispose();
     _chatScrollController.dispose();
+    _composerFocus.dispose();
     _controller.dispose();
     _wizardCuePlayer.dispose();
     _speechToText.stop();
@@ -9168,7 +9209,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
   }
 
   Widget _buildCreditDebtValidationRoundChip(int round) {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
     final selected =
         _fixCreditReportMode && _creditDebtValidationRound == round;
     final title = _creditDebtValidationRoundTitle(round);
@@ -9186,7 +9227,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
   }
 
   Widget _buildCreditDebtValidationRoundsPanel() {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 720),
@@ -9317,7 +9358,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
   Widget _buildSafeUiQuickActionChip(QuickAction action, {bool tile = false}) {
     // KORLIX_BUILD113_FIX_CREDIT_TOGGLE_BEGIN
     if (_isCreditReportActionSafeUi(action)) {
-      final fixCreditSkin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+      final fixCreditSkin = korlixSkinOf(context);
       final creditButton = _buildKorlixBelowInputBeveledButton(
         icon: Icons.credit_score_rounded,
         label: action.label,
@@ -9345,7 +9386,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
       );
     }
     // KORLIX_BUILD113_FIX_CREDIT_TOGGLE_END
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
     final isVideoAction = _isCreateVideoQuickAction(action);
     final isImproveAction = _isImprovePictureQuickAction(action);
     final isImagineAction = _isImaginePictureQuickAction(action);
@@ -9406,7 +9447,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
         ? Icons.app_shortcut_rounded
         : null;
 
-    return KorlixActionButton(
+    return HubActionButton(
       tile: tile,
       label: label,
       subtitle: isImproveAction ? 'Restore, relight & refine' : isEmailAction ? 'Polish, draft & reply' : isImagineAction ? 'Styles, scenes & art' : null,
@@ -9839,11 +9880,11 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     )));
   }
 
-  Future<void> _showAppCreationDialog() async {
+  Future<void> _showAppCreationDialog({String? initialProject}) async {
     final client=AppStudioClient(backendBaseUrl:kKorlixBackendBaseUrl,
       headersBuilder:_authHeaders,sessionChanges:kKorlixAuthRevision);
     await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AppStudioScreen(
-      client:client,ensureConsent:(context)=>KorlixThirdPartyAiConsent.ensure(context:context,
+      initialProject: initialProject, client:client,ensureConsent:(context)=>KorlixThirdPartyAiConsent.ensure(context:context,
         featureName:'App Studio',providers:{KorlixThirdPartyAiProvider.openAi},
         dataCategories:{KorlixThirdPartyAiDataCategory.typedTextAndPrompts}),
     )));
@@ -9851,6 +9892,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
 
   @override
   Widget build(BuildContext context) {
+    final look = HubLookScope.maybeOf(context) ?? hubAppearance.active;
     // K135Z_B4B_V11_SYNC_SHARED_ENTERPRISE_STATE
     WidgetsBinding.instance.addPostFrameCallback((_) {
       syncKorlixMeetingCopilotEnterpriseAccessFromTier(_currentTier);
@@ -9869,8 +9911,8 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
           onOpenPlans: () => unawaited(_openDiscoveryPlans()),
         ),
         Expanded(child: ValueListenableBuilder<String>(valueListenable: kKorlixScreenSkinNotifier,
-        builder: (context, screenSkin, _) => KorlixScreenBackdrop(
-        palette: korlixSkinOf(context), skinId: MediaQuery.highContrastOf(context) ? 'classic' : screenSkin,
+        builder: (context, screenSkin, _) => StudioBackdrop(
+        look: look,
         child: SafeArea(
           top: false,
           child: Center(
@@ -9881,6 +9923,19 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
                 child: Column(
                   children: [
                     _buildMockupHomeHeader(),
+                    if (look.layout != HomeLayout.original)
+                      ValueListenableBuilder<int>(
+                        valueListenable: kKorlixAuthRevision,
+                        builder: (context, account, _) => StudioWorkspace(
+                          key: ValueKey((account, _currentTier)),
+                          look: look, available: _availableHome, load: _loadDesk,
+                          busy: _loading || _customAccessLoading,
+                          locked: {if (!_hasDocumentUploadAccess) 'Upload', if (!_hasVoiceAccess) 'Voice'},
+                          onOpen: _openHomeEntry, onEdit: () => _editLook(StudioPage.layouts),
+                          onAll: _openHomeToolFinder, onCompose: _focusHomeComposer,
+                          resume: (id) => _showAppCreationDialog(initialProject: id),
+                        ),
+                      ),
                     const KorlixChristmasGreeting(),
                     KorlixStarterTasks(
                       key: ValueKey(_starterTasksPrefsKey),
@@ -9909,7 +9964,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
                       _buildResults(),
                       const SizedBox(height: 18),
                     ],
-                    KorlixSkinFrame(key: _commandPanelKey, palette: korlixSkinOf(context), skinId: MediaQuery.highContrastOf(context) ? 'classic' : screenSkin, child: _buildCommandPanel()),
+                    KorlixSkinFrame(key: _commandPanelKey, palette: korlixSkinOf(context), skinId: MediaQuery.highContrastOf(context) || look.intensity == 0 ? 'classic' : screenSkin, child: _buildCommandPanel()),
                   ],
                 ),
               ),
@@ -10514,6 +10569,51 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     return actions;
   }
 
+  Future<void> _focusHomeComposer() async {
+    final target = _composerFocus.context ?? _commandPanelKey.currentContext;
+    if (target == null) return;
+    await Scrollable.ensureVisible(target, alignment: .20,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero : const Duration(milliseconds: 250));
+    if (mounted && _composerFocus.context != null && ModalRoute.of(context)?.isCurrent == true) {
+      _composerFocus.requestFocus();
+    }
+  }
+
+  List<HomeToolEntry> get _availableHome => searchableHomeTools(
+    quickActionLabels: _homeQuickActions.map((action) => action.label),
+    enterprise: _currentTier.trim().toLowerCase() == 'enterprise',
+  );
+
+  Future<DeskSummary> _loadDesk(HomeLayout mode) async {
+    final account = kKorlixAuthRevision.value;
+    if (mode == HomeLayout.creator) {
+      final apps = AppStudioClient(backendBaseUrl: kKorlixBackendBaseUrl,
+        headersBuilder: _authHeaders, sessionChanges: kKorlixAuthRevision);
+      try {
+        final rows = await apps.list();
+        if (account != kKorlixAuthRevision.value || rows.isEmpty) return const DeskSummary();
+        final id = rows.first['id'];
+        final name = rows.first['name'];
+        if (id is! String || id.isEmpty || name is! String || name.trim().isEmpty) return const DeskSummary();
+        return DeskSummary(project: id, title: name);
+      } finally { apps.dispose(); }
+    }
+    if (mode != HomeLayout.sales) return const DeskSummary();
+    final crm = ContactsClient(backendBaseUrl: kKorlixBackendBaseUrl,
+      headersBuilder: _authHeaders, sessionChanges: kKorlixAuthRevision);
+    final scheduler = SchedulingClient(baseUrl: kKorlixBackendBaseUrl,
+      headersBuilder: _authHeaders, sessionChanges: kKorlixAuthRevision);
+    Future<Map<String, dynamic>?> read(Future<Map<String, dynamic>> query) async {
+      try { return await query; } catch (_) { return null; }
+    }
+    try {
+      final data = await Future.wait([read(crm.request('GET', '/counts')), read(scheduler.get(''))]);
+      if (account != kKorlixAuthRevision.value) return const DeskSummary();
+      return DeskSummary.sales(data[0], data[1], DateTime.now());
+    } finally { crm.dispose(); scheduler.dispose(); }
+  }
+
   Future<void> _openHomeToolFinder() async {
     if (_toolFinderOpening) return;
     _toolFinderOpening = true;
@@ -10521,15 +10621,17 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     HomeToolEntry? selected;
     try {
       final route = MaterialPageRoute<HomeToolEntry>(builder: (_) => HomeToolFinder(
-        tools: searchableHomeTools(
-          quickActionLabels: _homeQuickActions.map((action) => action.label),
-          enterprise: _currentTier.trim().toLowerCase() == 'enterprise',
-        ),
+        tools: _availableHome,
       ));
       selected = await Navigator.of(context).push(route);
       await route.completed;
     } finally { _toolFinderOpening = false; }
     if (!mounted || selected == null) return;
+    await _openHomeEntry(selected);
+  }
+
+  Future<void> _openHomeEntry(HomeToolEntry selected) async {
+    if (!_availableHome.any((e) => e.identity == selected.identity)) return;
     final tool = selected.label;
     switch (tool) {
       case 'Contacts CRM': await _openContactsCrm(); return;
@@ -10542,13 +10644,16 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
       return;
     }
     switch (tool) {
+      case 'App Studio': await _showAppCreationDialog(); return;
+      case 'KORLIX 2MEETU': await _openScheduling(); return;
+      case 'Funnel Studio': await _openFunnelStudio(); return;
       case 'Live Convo': await _openLiveConvoAudioTest(); return;
       case 'Upload': await _handleUploadPressed(); return;
       case 'Voice': await _handleVoiceInput(); return;
       case 'Camera Ask': await _capturePhotoAndAskShortcut(); return;
       case 'Locator': await _showLocatorOptions(); return;
     }
-    final actions = _homeQuickActions.where((a) => homeToolIdentity(a.label) == selected!.identity);
+    final actions = _homeQuickActions.where((a) => homeToolIdentity(a.label) == selected.identity);
     if (actions.isNotEmpty) {
       _useQuickAction(actions.first);
     } else {
@@ -10725,7 +10830,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     Color? accentColor,
     bool showStopIconWhenActive = false,
   }) {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
     return KorlixActionButton(
       icon: showStopIconWhenActive && active ? Icons.stop_circle_outlined : icon,
       label: label,
@@ -10918,7 +11023,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
       return;
     }
 
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
 
     await showDialog<void>(
       context: context,
@@ -11271,7 +11376,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     required Map<String, dynamic> item,
     required bool included,
   }) {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
     final featureKey = _customAccessFeatureKey(item);
     final label = (item['label'] ?? _customAccessFeatureLabel(featureKey))
         .toString();
@@ -11387,7 +11492,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (sheetContext, setSheetState) {
-            final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+            final skin = korlixSkinOf(context);
             final bottomInset = MediaQuery.of(sheetContext).viewInsets.bottom;
             final catalog = _customAccessCatalogOrFallback;
             final included = catalog
@@ -11617,7 +11722,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
   }
 
   Widget _buildMusicStudioButton() {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
 
     return _buildKorlixBelowInputBeveledButton(
       icon: Icons.library_music_rounded,
@@ -11638,7 +11743,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
   // KORLIX_MUSIC_DISTRIBUTION_PRELAUNCH_SLOT_END
 
   Widget _buildMusicDistributionButton() {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
 
     return _buildKorlixBelowInputBeveledButton(
       icon: Icons.public_rounded,
@@ -11719,7 +11824,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
 
 
   Widget _buildUtilityButton() {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
     final isActive = _utilityPanelOpen || _selectedUtilityTool != null;
 
     return _buildKorlixBelowInputBeveledButton(
@@ -11733,7 +11838,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
   }
 
   Widget _buildUtilityPanel() {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
     final selectedTool = _selectedUtilityTool;
 
     final guidedOnlyTools = <String>{
@@ -11919,7 +12024,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
 
               return Tooltip(
                 message: status,
-                child: KorlixActionButton(
+                child: HubActionButton(
                   tile: true,
                   label: tool,
                   icon: korlixToolIcon(tool),
@@ -12178,7 +12283,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     return ValueListenableBuilder<String>(
       valueListenable: kKorlixThemeNotifier,
       builder: (context, theme, _) {
-        final skin = korlixSkinPaletteFor(theme);
+        final skin = korlixSkinOf(context);
         final compact = MediaQuery.of(context).size.width < 560;
 
         final logo = Container(
@@ -13416,7 +13521,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     required VoidCallback onDelete,
     required String deleteTooltip,
   }) {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
 
     final radius = BorderRadius.only(
       topLeft: Radius.circular(isUser ? 20 : 7),
@@ -13533,7 +13638,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
 
 
   Widget _buildAnswerText(String value, {required bool compact}) {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
 
     return Text(
       value,
@@ -13564,7 +13669,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
 
   Widget _buildAnswerReadyConversationView(
     GeneratedItem? item, {required bool compact}) {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
     final turns = <KorlixChatTurn>[];
     void addTurn(String id, String question, String answer, GeneratedItem? result,
         {VoidCallback? deleteQuestion, VoidCallback? deleteAnswer}) {
@@ -13733,7 +13838,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
   Widget _buildCommandPanel() {
     // K135Z_B4B_V11_GENERAL_COMMAND_ENTRY_REMOVED
     final t = _t;
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
     final hasText = _controller.text.trim().isNotEmpty;
 
     final canSubmit = _fixCreditReportMode
@@ -13748,12 +13853,12 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
         ? _results.first
         : null;
 
-    Widget tile(String label, IconData icon, VoidCallback? onPressed, {String? subtitle, bool? selected, bool locked = false}) => KorlixActionButton(
+    Widget tile(String label, IconData icon, VoidCallback? onPressed, {String? subtitle, bool? selected, bool locked = false}) => HubActionButton(
       label: label, icon: icon, onPressed: onPressed, subtitle: subtitle,
       tile: true, selected: selected, locked: locked,
     );
     Widget toolTile(String label) => label == 'Contacts CRM'
-      ? KorlixActionButton(
+      ? HubActionButton(
           key: const ValueKey('home-crm'), label: 'CRM',
           colorIdentity: 'Contacts CRM', icon: Icons.contact_page_outlined,
           subtitle: 'Contacts & follow-ups', tile: true,
@@ -13807,7 +13912,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     }
 
     Widget singleInputBoard() {
-      final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+      final skin = korlixSkinOf(context);
       final inputTextColor = _korlixReadableForeground(skin);
       final inputHintColor = _korlixReadableForeground(skin, hint: true);
 
@@ -13831,15 +13936,9 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                korlixSkinPaletteFor(
-                  kKorlixThemeNotifier.value,
-                ).panelSoft.withOpacity(0.78),
-                korlixSkinPaletteFor(
-                  kKorlixThemeNotifier.value,
-                ).panel.withOpacity(0.88),
-                korlixSkinPaletteFor(
-                  kKorlixThemeNotifier.value,
-                ).panelDeep.withOpacity(0.70),
+                skin.panelSoft.withOpacity(0.78),
+                skin.panel.withOpacity(0.88),
+                skin.panelDeep.withOpacity(0.70),
               ],
               stops: [0.0, 0.55, 1.0],
             ),
@@ -13857,6 +13956,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
               Expanded(
                 child: TextField(
                   controller: _controller,
+                  focusNode: _composerFocus,
                   minLines: 1,
                   maxLines: 5,
                   keyboardType: TextInputType.multiline,
@@ -13966,13 +14066,16 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
 
                 // KORLIX_LIVE_CONVO_HERO_HOME_SLOT_BUILD131_BEGIN
                 if (RiciAvatarBeta.available)
-                  RiciHomeCallButtons(
+                  MediaQuery(
+                    data: MediaQuery.of(context).copyWith(disableAnimations:
+                        MediaQuery.disableAnimationsOf(context) || !(HubLookScope.maybeOf(context)?.motion ?? true)),
+                    child: RiciHomeCallButtons(
                     balanceUrl: Uri.parse('$kKorlixBackendBaseUrl/api/live-convo/video/balance'),
                     headers: _authHeaders,
                     accountChanges: kKorlixAuthRevision,
                     onVideo: _loading ? null : _openRiciHomeVideo,
                     onAudio: _loading ? null : () => _openLiveConvoAudioTest(startAudioOnOpen: true),
-                  )
+                  ))
                 else
                   KorlixLiveConvoButton(onPressed: _loading ? null : _openLiveConvoAudioTest),
                 TextButton.icon(
@@ -15236,7 +15339,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
 
   Widget _buildSavedTopicsOverlay() {
     final topics = _sortedChatTopicThreads;
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
 
     Widget topicIconButton({
       required String tooltip,
@@ -15258,7 +15361,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     }
 
     Widget topicRow(KorlixLocalChatTopic topic) {
-      final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+      final skin = korlixSkinOf(context);
       final selected = topic.id == _activeChatTopicId;
       final renaming = topic.id == _renamingTopicId;
 
@@ -15504,41 +15607,23 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
     );
   }
 
-  Future<void> _applyThemeShortcut({required String theme, String? screenSkin}) async {
-    final previous = kKorlixThemeNotifier.value;
-    final choice = KorlixAppearanceChoice(theme, screenSkin ?? kKorlixScreenSkinNotifier.value);
-    final saving = kKorlixAppearancePreferences.apply(choice);
-    if (mounted) {
-      setState(() {});
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(SnackBar(content: Text('${korlixThemeLabelFor(choice.themeId)} · ${korlixScreenSkinLabel(choice.skinId)} applied')));
-    }
-    final saved = await saving;
-    if (!saved && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Look applied for this session. Device storage could not save it.')));
-    }
-    // New looks are stored on this device. Retain the existing remote sync only
-    // for IDs accepted by the current backend, without changing account policy.
-    const remoteThemes = {'korlix_blue', 'matrix_green', 'ultra_gold', 'dark_crimson'};
-    if (previous == choice.themeId || !remoteThemes.contains(choice.themeId) || kKorlixThemeNotifier.value != choice.themeId) return;
-    try {
-      await http.post(_assertValidKorlixBackendUri('$kKorlixBackendBaseUrl/api/theme/set'),
-        headers: KorlixDeviceStore.headers(), body: jsonEncode({'theme': choice.themeId}))
-        .timeout(const Duration(seconds: 10));
-    } catch (_) { /* The saved local appearance remains usable while offline. */ }
-  }
+  Future<void> _editLook(StudioPage tab) =>
+      _openHubStudio(context, tools: _availableHome, start: tab);
 
   Widget _buildThemeShortcutCircles() {
-    Future<void> openAppearance(int tab) async {
-      final selected = await showKorlixAppearancePicker(context, initialTab: tab);
-      if (selected != null && mounted) await _applyThemeShortcut(theme: selected.themeId, screenSkin: selected.skinId);
-    }
-    return ValueListenableBuilder<String>(valueListenable: kKorlixThemeNotifier,
-      builder: (context, theme, _) => Padding(padding: const EdgeInsets.fromLTRB(22, 10, 22, 2),
-        child: KorlixThemeShortcuts(selectedId: theme,
-          onSelect: (id) => unawaited(_applyThemeShortcut(theme: id)),
-          onPreview: () => openAppearance(0), onSkins: () => openAppearance(1))));
+    final look = HubLookScope.maybeOf(context) ?? hubAppearance.active;
+    return Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+      child: Column(children: [
+        Wrap(alignment: WrapAlignment.center, children: [
+          TextButton.icon(icon: const Icon(Icons.apps_rounded), label: const Text('Buttons'),
+            onPressed: () => _editLook(StudioPage.buttons)),
+          TextButton.icon(icon: const Icon(Icons.dashboard_outlined), label: const Text('Templates'),
+            onPressed: () => _editLook(StudioPage.layouts)),
+        ]),
+        KorlixThemeShortcuts(selectedId: look.color, palette: look.palette, extraColors: colorways.length,
+          onSelect: (id) => unawaited(_saveHubLook(context, hubAppearance.saved.chooseColor(id))),
+          onPreview: () => _editLook(StudioPage.colors), onSkins: () => _editLook(StudioPage.skins)),
+      ]));
   }
 
   List<String> _googlePlayAiReportReasons() {
@@ -16069,7 +16154,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
   }
 
   Widget _buildNeonAnswerReadyFrame({required Widget child}) {
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
 
     return Container(
       margin: const EdgeInsets.only(top: 14, bottom: 14),
@@ -16156,7 +16241,7 @@ Maximum pressure while staying accurate, professional, evidence-based, and compl
       return child;
     }
 
-    final skin = korlixSkinPaletteFor(kKorlixThemeNotifier.value);
+    final skin = korlixSkinOf(context);
     final primary = index.isEven ? skin.primary : skin.secondary;
     final secondary = index.isEven ? skin.secondary : skin.primary;
 
@@ -16678,7 +16763,7 @@ class _KorlixCleanAnswerReadyBox extends StatelessWidget {
   Widget build(BuildContext context) {
     return CustomPaint(
       painter: _KorlixCleanAnswerReadyBoxPainter(
-        korlixSkinPaletteFor(kKorlixThemeNotifier.value),
+        korlixSkinOf(context),
       ),
       child: Container(
         height: MediaQuery.sizeOf(context).width < 430 ? 410 : 500,
