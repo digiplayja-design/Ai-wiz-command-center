@@ -3716,6 +3716,7 @@ app.get("/api/health", (req, res) => {
     inventory: {version:1,search:true,stockLedger:true,serialTracking:true,orders:true,pictureRecognition:true},
     cyberDefender: {version:1,quickChecks:true,privateReports:true,safetyChecklist:true,incidentGuides:true},
     studyStudio: {version:1,savedProgress:true,flashcards:true,practiceQuiz:true},
+    funnelStudio: {salesDesk:true, pageExperiments:true, workforceHandoff:true, meetingDrafts:true},
     appStudio: {version:3,buildModes:['quick','professional','autonomous'],interactivePreview:true,savedProjects:true,versionHistory:true,webExport:true,
       hostedCustomerPortals:true,sharedRecords:true,privateUploads:true},
     social: {version:3,callRecovery:true,callHistory:true,
