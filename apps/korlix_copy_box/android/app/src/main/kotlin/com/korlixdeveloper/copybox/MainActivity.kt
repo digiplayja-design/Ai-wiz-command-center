@@ -53,7 +53,8 @@ private fun renderDocument(title: String, sections: List<Map<String, String>>): 
     val layout = StaticLayout.Builder.obtain(content, 0, content.length, ink, 516)
         .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).setLineSpacing(2f, 1f).build()
     val footer = TextPaint(ink).apply { textSize = 9f }
-    return PdfDocument().use { document ->
+    val document = PdfDocument()
+    try {
         var firstLine = 0
         var pageNumber = 1
         while (firstLine < layout.lineCount) {
@@ -61,18 +62,25 @@ private fun renderDocument(title: String, sections: List<Map<String, String>>): 
             var end = firstLine + 1
             while (end < layout.lineCount && layout.getLineBottom(end) - firstTop <= 687) end++
             val page = document.startPage(PdfDocument.PageInfo.Builder(612, 792, pageNumber).create())
-            val canvas = page.canvas
-            canvas.save()
-            canvas.translate(48f, 48f)
-            canvas.clipRect(0f, 0f, 516f, (layout.getLineBottom(end - 1) - firstTop).toFloat())
-            canvas.translate(0f, -firstTop.toFloat())
-            layout.draw(canvas)
-            canvas.restore()
-            canvas.drawText(pageNumber.toString(), 48f, 762f, footer)
-            document.finishPage(page)
+            try {
+                val canvas = page.canvas
+                canvas.save()
+                canvas.translate(48f, 48f)
+                canvas.clipRect(0f, 0f, 516f, (layout.getLineBottom(end - 1) - firstTop).toFloat())
+                canvas.translate(0f, -firstTop.toFloat())
+                layout.draw(canvas)
+                canvas.restore()
+                canvas.drawText(pageNumber.toString(), 48f, 762f, footer)
+            } finally {
+                document.finishPage(page)
+            }
             firstLine = end
             pageNumber++
         }
-        ByteArrayOutputStream().use { output -> document.writeTo(output); output.toByteArray() }
+        val output = ByteArrayOutputStream()
+        document.writeTo(output)
+        return output.toByteArray()
+    } finally {
+        document.close()
     }
 }
