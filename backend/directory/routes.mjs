@@ -1,3 +1,5 @@
+import {intake} from '../contacts_crm/desk.mjs';
+import {ContactError} from '../contacts_crm/core.mjs';
 import {randomUUID} from 'node:crypto';
 import sharp from 'sharp';
 import {adminIds,CATEGORIES,PRICES,details,DirectoryError,fail,id,slug,storeFor,text} from './core.mjs';
@@ -17,6 +19,14 @@ export function registerDirectory(app,{database,requireUser,environment=process.
  app.get(root+'/health',async(q,r)=>{r.set('Cache-Control','no-store');const paymentConnection=pay.checkConnection?await pay.checkConnection():'unchecked';r.json({version:1,freeListings:true,publicBrowsing:true,paymentsReady:pay.ready,paymentCredentialsConfigured:pay.configured===true,checkoutEnabled:pay.enabled===true,paymentConnection,paymentApiVersion:pay.apiVersion,livePayments:pay.live,adminConfigured:admins.size>0,prices:{currency:'USD',monthlyCents:499,yearlyCents:4900},sandboxWebhookProbe:deliveryProbe.status()});});
  app.get(root+'/businesses',wrap(async(q,r)=>r.json({...await command(null,'browse',null,{q:text(q.query.q,120),category:text(q.query.category,80),city:text(q.query.city,100),...(q.query.ids?{ids:text(q.query.ids,2000).split(',').slice(0,50).map(id)}:{}),offset:Math.min(10000,Math.max(0,Number(q.query.offset)||0))}),categories:CATEGORIES})));
  app.get(root+'/businesses/:slug',wrap(async(q,r)=>r.json(await passport.enrich(await command(null,'public',null,{slug:text(q.params.slug,120,true)})))));
+ const request=wrap(async(q,r,user)=>{
+  rate('request:'+user.id,20,3600000);
+  const data=q.method==='GET'?q.query:q.body;
+  try{return r.json(await intake(database,user,data?.referral===true||data?.referral==='1'?'referral':'passport',q.method,{...data,slug:q.params.slug}));}
+  catch(e){if(e instanceof ContactError)fail(e.message,e.status);throw e;}
+ },true);
+ app.get(root+'/businesses/:slug/request',request);
+ app.post(root+'/businesses/:slug/request',request);
  app.get(root+'/businesses/:slug/passport-qr',wrap(async(q,r)=>{
   const card=await command(null,'public',null,{slug:text(q.params.slug,120,true)});
   r.type('image/png').set('X-Content-Type-Options','nosniff').send(await passport.qr(card));

@@ -1,3 +1,4 @@
+import {createDesk} from './desk.mjs';
 import {crmVoiceContext,prepareCrmVoiceDraft} from './voice.mjs';
 import {
   normalizeContact,
@@ -79,6 +80,12 @@ export function registerContactsCrm(
     }
   };
   const base = "/api/contacts";
+  const desk=createDesk(database,persistence,environment);
+  app.get(base+'/desk',route(async(_q,res,u)=>res.json(await desk.state(u))));
+  app.post(base+'/desk',route(async(q,res,u)=>res.json(await desk.action(u,q.body))));
+  app.get(base+'/desk/booking-links',route(async(_q,res,u)=>res.json(await desk.links(u))));
+  app.get(base+'/email/calendar',route(async(_q,res,u)=>res.json(await desk.calendar(u))));
+  app.post(base+'/email/preview',route(async(q,res,u)=>res.json(await desk.preview(u,q.body))));
   const listings=()=>{if(!directorySync)fail('Business listing imports are temporarily unavailable.',503);return directorySync;};
   app.get(base+'/directory-sync',route(async(_req,res,u)=>res.json(await listings().action(u,'state'))));
   app.post(base+'/directory-sync/preview',route(async(req,res,u)=>res.json(await listings().action(u,'preview',req.body))));
@@ -95,6 +102,8 @@ export function registerContactsCrm(
     route(async (_req, res, u) =>
       res.json({
         enterprise: true,
+        connectedDesk: true,
+        privateCardIntake: true,
         categories: CATEGORIES,
         sources: SOURCES,
         emailAgentId:
@@ -264,7 +273,7 @@ export function registerContactsCrm(
         outboundCallingEnabled: false,
         called: false,
         message:
-          "Call brief ready. Outbound Nova calling is not enabled on this server.",
+          "Call brief ready. Outbound Rici calling is not enabled on this server.",
       });
     }),
   );

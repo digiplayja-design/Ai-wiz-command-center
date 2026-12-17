@@ -9594,7 +9594,7 @@ app.use("/api/live-convo/session", async (req, res, next) => {
       await assertRiciPilotAccess(user, process.env, supabaseAdmin);
       const tier = korlixLiveConvoBuild129Tier(profile.tier);
       const reservation = await riciVideoMeter(user, 'reserve', null, tier);
-      korlixLiveConvoBuild129ExposeHeaders(res, {...reservation, maxResponses: 30});
+      korlixLiveConvoBuild129ExposeHeaders(res, {...reservation, maxResponses: Math.max(30, Math.ceil(reservation.maxSessionSeconds / 6))});
       res.set('X-Korlix-Video-Meter', 'monthly-v1');
       const release = () => { void riciVideoMeter(user,'end',reservation.sessionId).catch(() => {}); };
       res.once('finish', () => { if (res.statusCode >= 400) release(); });

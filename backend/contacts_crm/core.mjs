@@ -39,7 +39,7 @@ export function normalizeContact(raw, { imported = false } = {}) {
       phone.replace(/\D/g, "").length < 7 ||
       phone.replace(/\D/g, "").length > 15)
   )
-    fail("Enter a valid phone number, including country code for Nova calls.");
+    fail("Enter a valid phone number, including country code for Rici calls.");
   const category = clean(raw.category || "unknown", 30).toLowerCase();
   if (!CATEGORIES.includes(category))
     fail("Choose a valid relationship status.");

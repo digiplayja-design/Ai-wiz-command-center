@@ -41,7 +41,7 @@ export async function createRiciAvatarToken({user, maxSeconds, env = process.env
     avatarId: env.RICI_AVATAR_BETA_ID,
     avatarModel: 'cara-4.1-express',
     enableAudioPassthrough: true,
-    maxSessionLengthSeconds: Math.min(180, Math.floor(maxSeconds)),
+    maxSessionLengthSeconds: Math.min(900, Math.floor(maxSeconds)),
     directorNotes: {
       expressivity: 0.25,
       customStylePrompt: 'Speak as if chatting across a table. Keep the jaw relaxed, with small mouth movements that follow each sound and stop during pauses.'

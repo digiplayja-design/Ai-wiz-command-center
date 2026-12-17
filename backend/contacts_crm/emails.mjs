@@ -1,3 +1,4 @@
+import {salesHold} from './desk.mjs';
 import {randomBytes,createHash} from 'node:crypto';
 import {fail,validId} from './core.mjs';
 import {createFieldProofEmailProvider,validateTransactionalEmailAddress} from '../fieldproof/email_provider.mjs';
@@ -5,6 +6,7 @@ import {verifyKorlixAgentEmailResendWebhook} from '../korlix_agent_email_deliver
 const digest=t=>createHash('sha256').update(t).digest('hex');
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function crmEmailRule(body={}){
+ if(body.series!=null)fail('This server supports one reminder. Keep the sequence in preview or save a single reminder.',409);
  const text=(v,max,multiline=false)=>{if(typeof v!=='string'||!v.trim()||v.trim().length>max||(multiline?/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/:/[\u0000-\u001f\u007f]/).test(v))fail('Enter a valid subject and message.');return v.trim();};
  if(!['review','automatic'].includes(body.delivery_mode)||!Number.isInteger(body.send_hour)||body.send_hour<0||body.send_hour>20)fail('Choose a delivery mode and sending hour.');
  const timezone=text(body.timezone,80);try{new Intl.DateTimeFormat('en',{timeZone:timezone});}catch{fail('Choose a valid timezone.');}
@@ -33,6 +35,10 @@ export function createCrmEmails({database,environment=process.env,provider=creat
   const prepared=await command(job.user_id,'prepare',{...pin,token_hash:digest(token),unsubscribe_url:`${origin}/api/contacts/email/unsubscribe/${token}`});if(prepared.blocked)return;
   const claim=await command(job.user_id,'authorize',pin);if(!claim.email_payload)return;
   const finish=p=>command(job.user_id,'finish',{id:job.id,lease_token:job.lease_token,...p});let receipt;
+  let hold;
+  try{hold=await salesHold(database,job.user_id,claim.email_payload.to);}
+  catch{return finish({status:'blocked',code:'hold_check_unavailable'});}
+  if(hold)return finish({status:'blocked',code:'sales_hold_'+hold});
   try{receipt=await provider.send(claim.email_payload);}catch(e){return finish({status:e.outcome==='not_sent'?'blocked':'unknown',code:e.outcome==='not_sent'?'provider_rejected':'provider_outcome_unknown'});}
   if(receipt?.accepted!==true||!uuid.test(receipt.providerId||''))return finish({status:'unknown',code:'provider_receipt_unknown'});
   return finish({status:'sent',code:'accepted_by_email_provider',provider_id:receipt.providerId});

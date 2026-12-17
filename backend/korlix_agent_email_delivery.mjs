@@ -1,3 +1,4 @@
+import {salesHold,observeReply} from './contacts_crm/desk.mjs';
 import crypto from "node:crypto";
 
 import {
@@ -1554,6 +1555,9 @@ export function createKorlixAgentEmailDeliveryService({
         claim.recipient_id,
         claim.message_kind === "marketing",
       );
+      if(store.client&&await salesHold(store.client,identity.userId,currentRecipient.email)){
+        fail('Review the hold, opt-out or booking before sending.', 'agent_email_sales_hold',409);
+      }
       if (typeof beforeProvider === 'function') await beforeProvider();
     } catch (error) {
       await restoreAfterPreProviderAbort({
@@ -2736,6 +2740,7 @@ export function createKorlixAgentEmailDeliveryService({
       // Reuse this endpoint only when explicitly enabled. The original raw-body
       // signature and timestamp check above remains the sole trust boundary;
       // support cannot route an unsigned event or bypass legacy delivery logic.
+      if(eventType==='email.received'&&store.client)await observeReply(store.client,event);
       if (eventType === "email.received" && supportLegacyWebhookEnabled(environment)) {
         if (typeof onResendEmailReceived !== "function") {
           fail("Support replies are temporarily unavailable. Please retry.",

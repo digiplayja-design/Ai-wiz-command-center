@@ -1,5 +1,7 @@
 // All social data access goes through a service-only, transactional RPC. Never
 // accept an actor ID, moderation role, or email address from a request body.
+import {intake} from '../contacts_crm/desk.mjs';
+import {ContactError} from '../contacts_crm/core.mjs';
 import { registerSocialPhotos, socialPhotos } from './media.mjs';
 import { createSocialCallConfig, socialRelayReadiness } from './calls.mjs';
 import { registerDomino } from './domino.mjs';
@@ -24,6 +26,7 @@ export function registerSocial(app, { database, requireUser, logger = console, e
   const groupActions = new Set(['groups','group_create','group_details','group_invite','group_accept','group_decline','group_rename','group_remove','group_leave','group_messages','group_message','group_send','group_read','group_delete_message']);
   for (const action of groupActions) actions.add(action);
   const reads = new Set(['online_watches', 'online_events', 'bootstrap', 'members', 'member', 'wall', 'connections', 'messages', 'message', 'topics', 'topic', 'blocks', 'reports']);
+  actions.add('business_card');
   actions.add('wall_review');
   reads.add('wall_review');
   reads.add('message_receipts');
@@ -54,9 +57,13 @@ export function registerSocial(app, { database, requireUser, logger = console, e
       const user = await authenticate(req, res);
       if (!user) return;
       const action = req.params.action;
-      if (!actions.has(action) || (req.method === 'GET') !== reads.has(action)) return res.status(404).json({ error: 'Social action not found.' });
+      if (!actions.has(action) || (action!=='business_card' && (req.method === 'GET') !== reads.has(action))) return res.status(404).json({ error: 'Social action not found.' });
       const data = req.method === 'GET' ? req.query : req.body;
       if (!data || typeof data !== 'object' || Array.isArray(data) || Buffer.byteLength(JSON.stringify(data)) > (action === 'call_signal' ? 220000 : 24000)) return res.status(400).json({ error: 'This request is too large or incomplete.' });
+      if(action==='business_card'){
+        try{return res.json(await intake(database,user,'social',req.method,data));}
+        catch(error){if(error instanceof ContactError)return res.status(error.status).json({error:error.message});throw error;}
+      }
       if (action === 'call_config') {
         const bootstrap = await database.rpc('korlix_social_v1', { p_actor: user.id, p_action: 'bootstrap', p_data: {} });
         if (bootstrap.error || !bootstrap.data?.profile) return res.status(403).json({ error: 'Create an active Social profile before calling.' });
