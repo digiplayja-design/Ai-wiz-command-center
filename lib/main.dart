@@ -1498,7 +1498,7 @@ class _AuthScreenState extends State<AuthScreen> {
                           style: TextStyle(color: Colors.redAccent),
                         ),
                       ],
-                      if (!_isSignUp && _showForgotPassword) ...[
+                      if (!_isSignUp) ...[
                         const SizedBox(height: 10),
                         TextButton.icon(
                           onPressed: korlixSoundAction((_loading || _resetLoading)
@@ -1517,7 +1517,7 @@ class _AuthScreenState extends State<AuthScreen> {
                           label: Text(
                             _resetLoading
                                 ? 'Sending reset email...'
-                                : 'Forgot password? Send reset email',
+                                : _showForgotPassword ? 'Forgot password? Send reset email' : 'Forgot password?',
                           ),
                           style: korlixSoundButtonStyle(TextButton.styleFrom(
                             foregroundColor: const Color(0xFF69D9E8),
