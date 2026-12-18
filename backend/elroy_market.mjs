@@ -92,8 +92,14 @@ export function createMarket({key=process.env.ELROY_TWELVE_DATA_KEY,request=fetc
   }
   async function read({symbols,chart}) {
     if(!key?.trim())return fail('setup');
-    const missing=symbols.filter(s=>!cache.has(s) || clock()-cache.get(s).at>12000);
-    let error='missing';
+    const at=clock();
+    const needed=symbols.filter(s=>!cache.has(s) || at-cache.get(s).at>12000);
+    // A three-fund summary followed immediately by a six-stock watchlist
+    // can exceed the eight-symbol allowance. Get as many new quotes as fit.
+    const remaining=at<pause?0:Math.max(0,Math.min(8-minute.filter(t=>at-t<60000).length,
+      800-day.filter(t=>at-t<86400000).length));
+    const missing=needed.sort((a,b)=>(cache.get(a)?.at??0)-(cache.get(b)?.at??0)).slice(0,remaining);
+    let error=missing.length<needed.length?'quota':'missing';
     if(missing.length) {
       try {
         const args={symbol:missing.join(','),country:'United States',interval:'1day'};
