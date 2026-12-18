@@ -51,7 +51,7 @@ export function appleProof(row, proof, validators = {verifyAttestation,verifyAss
         allowDevelopmentEnvironment:false,
         // Older systems omit both App Attest extensions. Only allow TestFlight
         // when the OS supplies the signed distribution category.
-        authenticatorExtensions:{allowedValidationCategories:[2],allowedBundleVersions:['4','3.0'],required:false},
+        authenticatorExtensions:{allowedValidationCategories:[2],allowedBundleVersions:['4','5','3.0'],required:false},
       });
       need(result.environment === 'production' && result.keyId === keyId && result.publicKey);
       publicKey = result.publicKey;
