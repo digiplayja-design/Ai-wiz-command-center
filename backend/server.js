@@ -1,3 +1,4 @@
+import {registerElroyVoice,linkStore,dialPractice} from "./elroy_voice.mjs";
 import { fileURLToPath } from "node:url";
 import { assertRiciPilotAccess, createRiciAvatarToken, exposeRiciVideoHeaders } from "./rici_avatar_beta.mjs";
 import {createHubLiveCalls, connectLive, closeLive, requestedDuplex, LIVE_MODEL} from './voice/gpt_live.mjs';
@@ -9381,6 +9382,47 @@ app.post('/api/live-convo/video/usage', async (req,res) => {
   } catch (error) {
     res.status(korlixLiveConvoErrorStatusV1(error)).json({error:getKorlixUserFacingError(error)});
   }
+});
+
+// Elroy's one-device voice access is separate from all account login routes.
+// Re-read the sponsor and its existing grants at launch and on every report.
+registerElroyVoice(app,{
+  express,
+  store:linkStore(supabaseAdmin),
+  available:()=>Boolean(supabaseAdmin && korlixLiveConvoEnabledV1() && korlixLiveConvoEnvStringV1('OPENAI_API_KEY')),
+  async owner(id) {
+    const {data:profile,error}=await supabaseAdmin.from('user_profiles')
+      .select('id,tier,is_disabled,developer_access:korlix_developer_access(enabled)').eq('id',id).maybeSingle();
+    if(error || !profile || profile.id!==id) throw new Error('Voice access unavailable');
+    assertAccountEnabled(profile);
+    const user=authenticatedDeveloperUser({id},profile);
+    const entitlement=korlixLiveConvoBuild131EntitlementForUser(user);
+    const limits=korlixLiveConvoBuild131LimitsForEntitlement(profile,entitlement);
+    return {user,profile,entitlement,limits};
+  },
+  async quota({user,entitlement,limits}) {
+    if(entitlement.unlimited) return {unlimited:true};
+    const {data,error}=await supabaseAdmin.rpc('korlix_live_convo_get_usage',{
+      p_user_id:user.id,p_tier:limits.tier,p_monthly_session_limit:limits.monthlySessions,
+      p_monthly_duration_limit:limits.monthlySeconds,p_monthly_token_limit:limits.monthlyTokens,
+    });
+    if(error) throw error;
+    return korlixLiveConvoBuild129RpcValue(data);
+  },
+  async reserve({user,profile,entitlement,limits}) {
+    const held=entitlement.unlimited ? await korlixLiveConvoBuild131ReserveUnlimited({user,limits})
+      : await korlixLiveConvoBuild129Reserve({user,profile});
+    return held.reservation;
+  },
+  async cancel({user,entitlement},sessionId) {
+    const args={userId:user.id,sessionId,reason:'provider_failed'};
+    return entitlement.unlimited ? korlixLiveConvoBuild131CancelUnlimited(args) : korlixLiveConvoBuild129Cancel(args);
+  },
+  async dial(offer,{user}) {
+    return dialPractice({offer,model:korlixLiveConvoModelV1(),apiKey:korlixLiveConvoEnvStringV1('OPENAI_API_KEY'),
+      safetyIdentifier:await korlixLiveConvoSafetyIdentifierV1(user.id)});
+  },
+  report:({user,limits,entitlement},body)=>korlixRecordVoiceUsage({user,body,limits,entitlement}),
 });
 
 app.get("/api/live-convo/usage", async (req, res) => {
