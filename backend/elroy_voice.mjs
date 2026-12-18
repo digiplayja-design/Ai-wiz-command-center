@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { verifyAssertion, verifyAttestation } from 'node-app-attest';
+import {startMarket,marketQuery} from './elroy_market.mjs';
 
 const root = '/api/elroy-voice/v1';
 const noCall = Object.freeze({phase:'idle', ticket_hash:null, expires_at:null, session_id:null, started_at:null, voice_tier:null});
@@ -51,7 +52,7 @@ export function appleProof(row, proof, validators = {verifyAttestation,verifyAss
         allowDevelopmentEnvironment:false,
         // Older systems omit both App Attest extensions. Only allow TestFlight
         // when the OS supplies the signed distribution category.
-        authenticatorExtensions:{allowedValidationCategories:[2],allowedBundleVersions:['4','5','3.0'],required:false},
+        authenticatorExtensions:{allowedValidationCategories:[2],allowedBundleVersions:['4','5','6','3.0'],required:false},
       });
       need(result.environment === 'production' && result.keyId === keyId && result.publicKey);
       publicKey = result.publicKey;
@@ -86,7 +87,7 @@ export async function dialPractice({offer, model, safetyIdentifier, apiKey, requ
   form.set('sdp',offer.trimEnd().replace(/\r\n|\r|\n/g,'\r\n')+'\r\n');
   form.set('session',JSON.stringify({
     type:'realtime',model,output_modalities:['audio'],
-    instructions:'You are Rici. Speak the exact practice script you receive in a warm, conversational tone. All figures are simulated. Do not offer advice or perform actions.',
+    instructions:'You are Rici. Read the supplied script exactly in a warm, conversational tone. Trades are simulated. Preserve the source, date and time of market quotes. Do not offer advice or perform actions.',
     audio:{input:{turn_detection:null},output:{voice:'marin'}},tools:[],tool_choice:'none',
   }));
   const response = await request('https://api.openai.com/v1/realtime/calls',{
@@ -105,7 +106,7 @@ function clientQuota(usage) {
 }
 
 export function registerElroyVoice(app, {express,store,owner,available,quota,reserve,cancel,dial,report,
-                                       proof=appleProof, clock=Date.now}) {
+                                       proof=appleProof, clock=Date.now, market=startMarket()}) {
   // Single-use challenges are bounded, never persisted, and expire on restart.
   // The paired key and the last assertion counter survive deploys.
   const pending = new Map(), requests = new Map();
@@ -152,14 +153,16 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
     const row=await link();
     need(row.key_id==null || row.key_id===supplied);
     const challenge=opaque();
-    pending.set(challenge,{until:clock()+90000,key:row.key_id});
+    const quotes=req.body?.purpose==='market';
+    if(quotes)need(!!row.key_id);
+    pending.set(challenge,{until:clock()+90000,key:row.key_id,quotes});
     res.json({ok:true,challenge,enroll:row.key_id==null});
   }));
   app.post(root+'/unlock',route(async (req,res)=>{
     limit(req);
     const input=req.body, id=input?.challenge;
     const attempt=pending.get(id);
-    need(attempt && attempt.until>clock());
+    need(attempt && !attempt.quotes && attempt.until>clock());
     const row=await link();
     need(attempt.key===row.key_id && (!row.key_id || row.key_id===input.keyId));
     if (['opening','active'].includes(row.phase) && Date.parse(row.expires_at)>clock()) throw new Closed(409);
@@ -173,6 +176,26 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
       ...(allowed ? {phase:'issued',ticket_hash:hash(grant),expires_at:iso(clock()+60000)} : {})});
     need(allowed,429);
     res.json({ok:true,ticket:grant,usage});
+  }));
+
+  // A quote cannot open or extend a call, place an order, or change a balance.
+  app.post(root+'/market',route(async (req,res)=>{
+    limit(req);
+    const query=marketQuery(req.body);
+    need(query && Object.keys(req.body).every(k=>['symbols','chart','proof'].includes(k)),400);
+    const row=await link();
+    need(row.key_id && row.paired_at);
+    if(req.headers.authorization) {
+      need(valid(row,'active',ticket(req)),401);
+    } else {
+      // Still allow the local speaker to read prices on the paired iPad.
+      // Single-use challenges are specific to quotes and cannot unlock voice.
+      const input=req.body.proof,id=input?.challenge,attempt=pending.get(id);
+      need(attempt?.quotes && attempt.until>clock() && attempt.key===row.key_id &&
+        input.keyId===row.key_id && !input.attestation && pending.delete(id));
+      proof(row,input);
+    }
+    res.json(await market(query));
   }));
 
   app.post(root+'/session',express.text({type:'application/sdp',limit:'64kb'}),route(async (req,res)=>{
