@@ -1,4 +1,5 @@
 import {registerElroyVoice,linkStore,dialPractice} from "./elroy_voice.mjs";
+import {ELROY_LIVE_MODEL,connectElroyLive} from "./elroy_live.mjs";
 import { fileURLToPath } from "node:url";
 import { assertRiciPilotAccess, createRiciAvatarToken, exposeRiciVideoHeaders } from "./rici_avatar_beta.mjs";
 import {createHubLiveCalls, connectLive, closeLive, requestedDuplex, LIVE_MODEL} from './voice/gpt_live.mjs';
@@ -9389,6 +9390,16 @@ app.post('/api/live-convo/video/usage', async (req,res) => {
 registerElroyVoice(app,{
   express,
   store:linkStore(supabaseAdmin),
+  duplex:{
+    ready:()=>modelCatalogAccess[ELROY_LIVE_MODEL]==='visible',
+    open:async (offer,{user})=>connectElroyLive({offer,
+      apiKey:korlixLiveConvoEnvStringV1('OPENAI_API_KEY'),
+      safetyIdentifier:await korlixLiveConvoSafetyIdentifierV1(user.id),
+      close:id=>closeLive(id,process.env.OPENAI_API_KEY)}),
+    start:({user,limits},sessionId,maxSeconds,id)=>hubLiveCalls.start({sessionId,userId:user.id,limits,maxSeconds},id),
+    heartbeat:({user},sessionId,end)=>hubLiveCalls.report(user.id,sessionId,end),
+    close:id=>closeLive(id,process.env.OPENAI_API_KEY)
+  },
   available:()=>Boolean(supabaseAdmin && korlixLiveConvoEnabledV1() && korlixLiveConvoEnvStringV1('OPENAI_API_KEY')),
   async owner(id) {
     const {data:profile,error}=await supabaseAdmin.from('user_profiles')
@@ -13362,7 +13373,7 @@ const k135zHttpServer = app.listen(port, () => {
   process.once('SIGTERM', () => receiptBackupRuntime.stop());
   process.once('SIGINT', () => receiptBackupRuntime.stop());
   const models = [...new Set([...Object.values(CHAT_MODELS), imageSettings().model,
-    korlixLiveConvoModelV1(), LIVE_MODEL, 'gpt-transcribe'])];
+    korlixLiveConvoModelV1(), LIVE_MODEL, ELROY_LIVE_MODEL, 'gpt-transcribe'])];
   const refreshCatalog = async () => {
     const result = await chatQuality.probeCatalogAccess({models, apiKey:process.env.OPENAI_API_KEY});
     modelCatalogAccess = result;

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { verifyAssertion, verifyAttestation } from 'node-app-attest';
 import {startMarket,marketQuery} from './elroy_market.mjs';
+import {ELROY_LIVE_MODEL,liveOffer} from './elroy_live.mjs';
 
 const root = '/api/elroy-voice/v1';
 const noCall = Object.freeze({phase:'idle', ticket_hash:null, expires_at:null, session_id:null, started_at:null, voice_tier:null});
@@ -52,7 +53,7 @@ export function appleProof(row, proof, validators = {verifyAttestation,verifyAss
         allowDevelopmentEnvironment:false,
         // Older systems omit both App Attest extensions. Only allow TestFlight
         // when the OS supplies the signed distribution category.
-        authenticatorExtensions:{allowedValidationCategories:[2],allowedBundleVersions:['4','5','6','3.0'],required:false},
+        authenticatorExtensions:{allowedValidationCategories:[2],allowedBundleVersions:['4','5','6','7','8','3.0'],required:false},
       });
       need(result.environment === 'production' && result.keyId === keyId && result.publicKey);
       publicKey = result.publicKey;
@@ -105,7 +106,7 @@ function clientQuota(usage) {
     remainingSessions:usage.remainingSessions,unlimited:usage.unlimited===true};
 }
 
-export function registerElroyVoice(app, {express,store,owner,available,quota,reserve,cancel,dial,report,
+export function registerElroyVoice(app, {express,store,owner,available,quota,reserve,cancel,dial,report,duplex,
                                        proof=appleProof, clock=Date.now, market=startMarket()}) {
   // Single-use challenges are bounded, never persisted, and expire on restart.
   // The paired key and the last assertion counter survive deploys.
@@ -142,7 +143,7 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
   }
   app.get(root+'/health',route(async (_req,res)=>{
     await link();
-    res.json({ok:true,version:1,practiceOnly:true});
+    res.json({ok:true,version:1,practiceOnly:true,...(duplex?{audioOnly:true,liveModel:ELROY_LIVE_MODEL,ready:duplex.ready()}: {})});
   }));
   app.post(root+'/challenge',route(async (req,res)=>{
     limit(req);
@@ -198,39 +199,56 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
     res.json(await market(query));
   }));
 
-  app.post(root+'/session',express.text({type:'application/sdp',limit:'64kb'}),route(async (req,res)=>{
+  // Existing installations keep their receive-only contract. Only the
+  // separately negotiated audio route can start a two-way conversation.
+  const openCall=twoWay=>route(async (req,res)=>{
     const stamp=ticket(req);
-    need(practiceOffer(req.body),400);
+    need(twoWay ? liveOffer(req.body) : practiceOffer(req.body),400);
     const row=await link();
     need(valid(row,'issued',stamp),401);
+    if(twoWay)need(duplex?.ready() && row.key_id && row.paired_at,503);
     const sponsor=await owner(row.sponsor_id);
     const opening=await store.change(row,{phase:'opening',expires_at:iso(clock()+35000)});
-    let held,active,delivered=false;
+    let held,active,provider,tracked=false,delivered=false;
     try {
       held=await reserve(sponsor);
       need(held?.allowed===true,429);
       const seconds=Math.min(3600,Number(held.maxSessionSeconds),Number(held.remainingSeconds??held.maxSessionSeconds));
       const responses=Number(held.maxResponses);
       need(held.sessionId && Number.isInteger(seconds) && seconds>5 && Number.isInteger(responses) && responses>0,429);
-      const answer=await dial(req.body,sponsor);
+      let answer;
+      if(twoWay){
+        need(seconds>=15,429);
+        need(!res.destroyed,503);
+        provider=await duplex.open(req.body,sponsor);
+        answer=provider.sdp;
+        await duplex.start(sponsor,held.sessionId,seconds,provider.id);
+        tracked=true;
+      }else answer=await dial(req.body,sponsor);
       need(!res.destroyed && Date.parse(opening.expires_at)>clock(),503);
       const now=clock();
       active=await store.change(opening,{session_id:held.sessionId,phase:'active',started_at:iso(now),
-        voice_tier:sponsor.limits.tier,expires_at:iso(now+40000)});
+        voice_tier:twoWay?ELROY_LIVE_MODEL+'|'+sponsor.limits.tier:sponsor.limits.tier,expires_at:iso(now+40000)});
       need(!res.destroyed,503);
       // A profile, owner ID, plan name and account token never leave this route.
       res.set({'X-Korlix-Live-Convo-Session-Id':String(held.sessionId),
         'X-Korlix-Live-Convo-Max-Seconds':String(seconds),'X-Korlix-Live-Convo-Max-Responses':String(responses),
         'X-Korlix-Live-Convo-Remaining-Seconds':String(seconds)});
+      if(twoWay)res.set('X-Korlix-Voice-Engine',ELROY_LIVE_MODEL);
       res.type('application/sdp').send(answer);
       delivered=true;
     } finally {
       if (!delivered) {
+        if(tracked)await duplex.heartbeat(sponsor,held.sessionId,true).catch(()=>{});
+        else if(provider)await duplex.close(provider.id).catch(()=>{});
         if (held?.allowed && held.sessionId) await cancel(sponsor,held.sessionId).catch(()=>{});
         await store.change(active||opening,noCall).catch(()=>{});
       }
     }
-  }));
+  });
+  for(const [path,twoWay] of [['/session',false],['/live',true]]){
+    app.post(root+path,express.text({type:'application/sdp',limit:'64kb'}),openCall(twoWay));
+  }
 
   // Serialize a final report with any in-flight heartbeat on this single link.
   let last=Promise.resolve();
@@ -241,18 +259,22 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
       const row=await link();
       need(valid(row,'active',stamp) && row.session_id===req.body.sessionId,401);
       const sponsor=await owner(row.sponsor_id);
-      need(sponsor.limits.tier===row.voice_tier);
+      const twoWay=row.voice_tier===ELROY_LIVE_MODEL+'|'+sponsor.limits.tier;
+      need(twoWay || sponsor.limits.tier===row.voice_tier);
       const body={sessionId:row.session_id, ended:req.body.ended===true,
         durationSeconds:Math.max(0,Math.floor((clock()-Date.parse(row.started_at))/1000))};
       if(body.ended) body.endReason=['goodbye','left_foreground','idle','unavailable','voice_change'].includes(req.body.endReason)
         ? req.body.endReason : 'closed';
       for (const name of ['responseCount','totalTokens','inputTokens','outputTokens','inputAudioTokens','outputAudioTokens']) {
-        const n=req.body[name]??0;
+        // GPT-Live is duration based. Never use client-supplied duration,
+        // tokens or engine name to charge a call or to select its lease.
+        const n=twoWay && name!=='responseCount'?0:(req.body[name]??0);
         need(Number.isSafeInteger(n) && n>=0 && n<=2000000000,400);
         body[name]=n;
       }
       const result=await report(sponsor,body);
       const ok=result?.allowed===true && result.limitReached!==true;
+      if(twoWay)await duplex.heartbeat(sponsor,row.session_id,body.ended||!ok);
       await store.change(row,body.ended || !ok ? noCall : {expires_at:iso(clock()+40000)});
       const usage={allowed:ok};
       for (const name of ['remainingSessionSeconds','remainingResponses','remainingMonthlySeconds','remainingMonthlyTokens']) {
