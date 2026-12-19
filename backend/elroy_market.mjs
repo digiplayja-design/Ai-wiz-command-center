@@ -2,10 +2,67 @@
 // Never accept a URL, key, exchange, raw utterance or account from a caller.
 export const watch = ['META','AMZN','WMT','MSFT','NVDA','TSLA'];
 const universe = new Set([...watch,'SPY','QQQ','DIA']);
+const horizons={week:7,month:31,year:366,fiveYears:1827};
+const issuers={WMT:'0000104169',NVDA:'0001045810',MSFT:'0000789019',AMZN:'0001018724',TSLA:'0001318605',META:'0001326801'};
+function dayOK(value){
+  return typeof value==='string' && /^20\d\d-\d\d-\d\d$/.test(value) && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0,10)===value;
+}
+function daily(data,quote,period){
+  if(!us(data?.meta,quote.symbol)||data.meta.interval!=='1day'||!Array.isArray(data.values))return null;
+  const end=Date.parse(quote.day),days=horizons[period],start=end-days*86400000;
+  const map=new Map();
+  for(const row of data.values.slice(0,1400)){
+    const d=row?.datetime,p=cents(row?.close);
+    if(dayOK(d)&&p&&Date.parse(d)>=start&&d<=quote.day&&![0,6].includes(new Date(d).getUTCDay()))map.set(d,p);
+  }
+  const dates=[...map.keys()].sort();
+  if(dates.length<2||Date.parse(dates[0])-start>5*86400000||end-Date.parse(dates.at(-1))>5*86400000)return null;
+  return {period,from:dates[0],to:dates.at(-1),points:dates.map(d=>map.get(d)),dates};
+}
+// No external headlines, HTML, prompts or links reach the model. Return a
+// finite event code, a filing/release date, and a verified issuer only.
+function filings(data,symbol,feed,now){
+  const rows=data?.filings?.recent;
+  if(String(data?.cik).padStart(10,'0')!==issuers[symbol]||!data?.tickers?.includes(symbol)||!Array.isArray(rows?.form))return [];
+  const events=[],today=eastern(now).date;
+  for(let i=0;i<Math.min(rows.form.length,400);i++){
+    const date=rows.filingDate?.[i],form=rows.form[i],items=String(rows.items?.[i]||'').split(/,\s*/);
+    if(!dayOK(date)||date>today||now-Date.parse(date)>160*86400000)continue;
+    const kind=form==='10-Q'?'quarter':form==='10-K'?'annual':form!=='8-K'?null:
+      items.includes('2.02')?'results':items.includes('5.02')?'officers':items.includes('5.07')?'vote':
+      items.includes('1.01')?'agreement':'report';
+    if(!kind||(feed==='earnings'&&!['results','quarter','annual'].includes(kind)))continue;
+    events.push({date,kind,symbol});
+    if(events.length===3)break;
+  }
+  return events;
+}
+function releases(raw,now){
+  const events=[],today=eastern(now).date;
+  for(const block of raw.replace(/\r?\n[ \t]/g,'').split('BEGIN:VEVENT').slice(1)){
+    if(/STATUS:CANCELLED/i.test(block))continue;
+    const d=block.match(/^DTSTART[^:\n]*:(\d{4})(\d\d)(\d\d)/m);
+    const name=block.match(/^SUMMARY:(.*)/m)?.[1]||'';
+    const kind=/consumer price index/i.test(name)?'cpi':/employment situation/i.test(name)?'jobs':/producer price index/i.test(name)?'ppi':null;
+    if(!d||!kind)continue;
+    const date=d.slice(1).join('-');
+    if(dayOK(date)&&date>today&&Date.parse(date)-now<=90*86400000)events.push({date,kind});
+  }
+  return events.sort((a,b)=>a.date.localeCompare(b.date)).slice(0,4);
+}
 export function marketQuery(input) {
   const list = input?.symbols;
   if (!Array.isArray(list) || !list.length || list.length > 6 || new Set(list).size !== list.length ||
       list.some(s=>!universe.has(s)) || typeof input.chart !== 'boolean' || (input.chart && list.length !== 1)) return null;
+  if(input.feed!==undefined){
+    if(!['news','earnings','events'].includes(input.feed)||input.chart||input.period!==undefined||list.length!==1||!watch.includes(list[0]))return null;
+    return {symbols:list,chart:false,feed:input.feed};
+  }
+  if(input.period!==undefined){
+    if(!input.chart||typeof input.period!=='string'||!Object.hasOwn(horizons,input.period))return null;
+    return {symbols:list,chart:true,period:input.period};
+  }
   return {symbols:list,chart:input.chart};
 }
 
@@ -90,7 +147,29 @@ export function createMarket({key=process.env.ELROY_TWELVE_DATA_KEY,request=fetc
     if(!r.ok||!obj||obj.status==='error')throw 'network';
     return obj;
   }
-  async function read({symbols,chart}) {
+  const reports=new Map();
+  let publicAt=0;
+  async function bulletin(symbol,feed){
+    const government=feed==='events',id=government?'events':symbol,at=clock();
+    let data=reports.get(id);
+    if(!data||at-data.at>900000){
+      if(at-publicAt<300)return fail('quota');
+      publicAt=at;
+      const url=government?'https://www.bls.gov/schedule/news_release/bls.ics':
+        'https://data.sec.gov/submissions/CIK'+issuers[symbol]+'.json';
+      const r=await request(new URL(url),{headers:{'User-Agent':'Korlix Elroy Practice (https://korlixdeveloper.com)',
+        Accept:government?'text/calendar, text/plain':'application/json'},redirect:'error',signal:AbortSignal.timeout(5000)});
+      if(!r.ok||Number(r.headers?.get('content-length'))>8000000)return fail('network');
+      const body=await r.text();
+      if(body.length>8000000)return fail('network');
+      data={at,raw:government?body:JSON.parse(body)};
+      reports.set(id,data);
+    }
+    const items=government?releases(data.raw,at):filings(data.raw,symbol,feed,at);
+    return items.length?{ok:true,source:government?'BLS':'SEC',feed,checked:clock(),items}:fail('missing');
+  }
+  async function read({symbols,chart,period,feed}) {
+    if(feed)return bulletin(symbols[0],feed);
     if(!key?.trim())return fail('setup');
     const at=clock();
     const needed=symbols.filter(s=>!cache.has(s) || at-cache.get(s).at>12000);
@@ -123,16 +202,17 @@ export function createMarket({key=process.env.ELROY_TWELVE_DATA_KEY,request=fetc
       const hit=cache.get(s);
       if(!hit||now-hit.at>60000 || (now-hit.at>12000 && error!=='quota'))return null;
       const row=readQuote(hit.q,s,now,prepost);
+      if(row && ['regular','closed'].includes(row.session))row.previousClose=cents(hit.q.previous_close);
       if(row && row.session!=='closed' && now-hit.at>12000)row.delayed=true;
       return row;
     }).filter(Boolean);
     if(!quotes.length)return fail(error);
     let chartData=null;
-    if(chart && !['pre','after'].includes(quotes[0].session)) {
+    if(chart && (period || !['pre','after'].includes(quotes[0].session))) {
       try{
-        const data=await get('time_series',{symbol:symbols[0],country:'United States',interval:'1min',
-          order:'desc',outputsize:'390',timezone:'UTC'},1);
-        chartData=bars(data,quotes[0],clock());
+        const data=await get('time_series',{symbol:symbols[0],country:'United States',interval:period?'1day':'1min',
+          order:'desc',...(period?{adjust:'splits',outputsize:({week:'10',month:'32',year:'270',fiveYears:'1320'})[period]}:{outputsize:'390',timezone:'UTC'})},1);
+        chartData=period?daily(data,quotes[0],period):bars(data,quotes[0],clock());
       }catch{ /* A chart failure must not replace the actual quote. */ }
     }
     return {ok:true,source:'Twelve Data',checked:clock(),quotes,chart:chartData};

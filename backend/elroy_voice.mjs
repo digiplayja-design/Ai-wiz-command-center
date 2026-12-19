@@ -88,7 +88,7 @@ export async function dialPractice({offer, model, safetyIdentifier, apiKey, requ
   form.set('sdp',offer.trimEnd().replace(/\r\n|\r|\n/g,'\r\n')+'\r\n');
   form.set('session',JSON.stringify({
     type:'realtime',model,output_modalities:['audio'],
-    instructions:'You are Rici. Read the supplied script exactly in a warm, conversational tone. Trades are simulated. Preserve the source, date and time of market quotes. Do not offer advice or perform actions.',
+    instructions:'Your spoken name is Risi, pronounced REE-see, with the s sound in see. Read the supplied script exactly in a warm, conversational tone. Trades are simulated. Preserve the source, date and time of market quotes. Do not offer advice or perform actions.',
     audio:{input:{turn_detection:null},output:{voice:'marin'}},tools:[],tool_choice:'none',
   }));
   const response = await request('https://api.openai.com/v1/realtime/calls',{
@@ -183,7 +183,7 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
   app.post(root+'/market',route(async (req,res)=>{
     limit(req);
     const query=marketQuery(req.body);
-    need(query && Object.keys(req.body).every(k=>['symbols','chart','proof'].includes(k)),400);
+    need(query && Object.keys(req.body).every(k=>['symbols','chart','proof','period','feed'].includes(k)),400);
     const row=await link();
     need(row.key_id && row.paired_at);
     if(req.headers.authorization) {
@@ -220,7 +220,7 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
       if(twoWay){
         need(seconds>=15,429);
         need(!res.destroyed,503);
-        provider=await duplex.open(req.body,sponsor);
+        provider=await duplex.open(req.body,sponsor,req.get('X-Elroy-Coaching'),req.get('X-Elroy-Greeting'));
         answer=provider.sdp;
         await duplex.start(sponsor,held.sessionId,seconds,provider.id);
         tracked=true;
