@@ -1,9 +1,10 @@
 // Private, read-only US quote snapshots for one paired practice iPad.
 // Never accept a URL, key, exchange, raw utterance or account from a caller.
 export const watch = ['META','AMZN','WMT','MSFT','NVDA','TSLA'];
-const universe = new Set([...watch,'SPY','QQQ','DIA']);
+const extra = ['AAPL','COST','GOOGL','AMD','NFLX','DIS'];
+const universe = new Set([...watch,...extra,'SPY','QQQ','DIA']);
 const horizons={week:7,month:31,year:366,fiveYears:1827};
-const issuers={WMT:'0000104169',NVDA:'0001045810',MSFT:'0000789019',AMZN:'0001018724',TSLA:'0001318605',META:'0001326801'};
+const issuers={WMT:'0000104169',NVDA:'0001045810',MSFT:'0000789019',AMZN:'0001018724',TSLA:'0001318605',META:'0001326801',AAPL:'0000320193',GOOGL:'0001652044',COST:'0000909832',AMD:'0000002488',NFLX:'0001065280',DIS:'0001744489'};
 function dayOK(value){
   return typeof value==='string' && /^20\d\d-\d\d-\d\d$/.test(value) && Number.isFinite(Date.parse(value)) &&
     new Date(value).toISOString().slice(0,10)===value;
@@ -55,8 +56,12 @@ export function marketQuery(input) {
   const list = input?.symbols;
   if (!Array.isArray(list) || !list.length || list.length > 6 || new Set(list).size !== list.length ||
       list.some(s=>!universe.has(s)) || typeof input.chart !== 'boolean' || (input.chart && list.length !== 1)) return null;
+  if(input.replayDay!==undefined){
+    if(!dayOK(input.replayDay)||list.length!==1||input.feed!==undefined||input.period!==undefined||input.chart)return null;
+    return {symbols:list,chart:false,replayDay:input.replayDay};
+  }
   if(input.feed!==undefined){
-    if(!['news','earnings','events'].includes(input.feed)||input.chart||input.period!==undefined||list.length!==1||!watch.includes(list[0]))return null;
+    if(!['news','earnings','events','facts'].includes(input.feed)||input.chart||input.period!==undefined||list.length!==1||!Object.hasOwn(issuers,list[0]))return null;
     return {symbols:list,chart:false,feed:input.feed};
   }
   if(input.period!==undefined){
@@ -125,6 +130,44 @@ function bars(data,quote,now) {
   return {from:eastern(times[0]).time,to:eastern(times.at(-1)).time,points:times.map(t=>points.get(t))};
 }
 
+// A report is made of audited fields, never paragraphs or instructions from a filing.
+// Use matched fiscal periods. Q4 is not manufactured from a yearly filing.
+function results(data,symbol,now){
+  if(String(data?.cik).padStart(10,'0')!==issuers[symbol])return null;
+  const gaap=data?.facts?.['us-gaap'],today=eastern(now).date;
+  if(!gaap)return null;
+  const rows=(key,unit='USD')=>{
+    const a=gaap[key]?.units?.[unit];
+    return !Array.isArray(a)?[]:a.filter(r=>r&&['10-K','10-Q'].includes(r.form)&&dayOK(r.filed)&&r.filed<=today&&dayOK(r.end)&&
+      r.end<=r.filed&&Number.isFinite(r.val)&&Math.abs(r.val)<=1e14).sort((a,b)=>b.filed.localeCompare(a.filed));
+  };
+  const span=r=>dayOK(r.start)?(Date.parse(r.end)-Date.parse(r.start))/86400000+1:0;
+  const cadence=r=>span(r)>=78&&span(r)<=100?'quarter':span(r)>=350&&span(r)<=380?'year':null;
+  const profit=rows('NetIncomeLoss').filter(cadence).sort((a,b)=>b.end.localeCompare(a.end));
+  const current=profit[0];
+  if(!current||now-Date.parse(current.end)>220*86400000)return null;
+  const old=profit.find(r=>cadence(r)===cadence(current)&&Math.abs(span(r)-span(current))<=8&&
+    Math.abs((Date.parse(current.end)-Date.parse(r.end))/86400000-365)<=9);
+  const forPeriod=(key,period,unit)=>period?rows(key,unit).find(r=>r.end===period.end&&r.start===period.start)?.val??null:null;
+  const latest=key=>rows(key).find(r=>r.end===current.end&&!r.start&&r.val>=0)?.val??null;
+  const rev=['RevenueFromContractWithCustomerExcludingAssessedTax','Revenues','SalesRevenueNet'].find(k=>forPeriod(k,current)!==null);
+  const debt=latest('LongTermDebtNoncurrent')??latest('LongTermDebtAndFinanceLeaseObligationsNoncurrent');
+  const dividend=forPeriod('CommonStockDividendsPerShareDeclared',current,'USD/shares');
+  return {symbol,period:cadence(current),date:current.end,filed:current.filed,form:current.form,
+    profit:current.val,previous:old?.val??null,previousDate:old?.end??null,revenue:rev?forPeriod(rev,current):null,
+    previousRevenue:rev?forPeriod(rev,old):null,noncurrentDebt:debt,dividend:dividend>=0&&dividend<=10000?dividend:null};
+}
+// A replay uses the actual open, high, low and close. Do not infer which
+// extreme came first or depict an invented path between the four values.
+function replayBar(data,symbol,day){
+  if(!us(data?.meta,symbol)||data.meta.interval!=='1day'||!Array.isArray(data.values))return null;
+  const b=data.values.find(row=>row?.datetime===day);
+  if(!b)return null;
+  const [open,high,low,close]=[b.open,b.high,b.low,b.close].map(cents);
+  if(![open,high,low,close].every(Boolean)||low>Math.min(open,close)||high<Math.max(open,close))return null;
+  return {symbol,day,open,high,low,close};
+}
+
 export function createMarket({key=process.env.ELROY_TWELVE_DATA_KEY,request=fetch,clock=Date.now,
     extended=process.env.ELROY_EXTENDED_HOURS==='true'}={}) {
   const cache=new Map(),pending=new Map();
@@ -150,28 +193,44 @@ export function createMarket({key=process.env.ELROY_TWELVE_DATA_KEY,request=fetc
   const reports=new Map();
   let publicAt=0;
   async function bulletin(symbol,feed){
-    const government=feed==='events',id=government?'events':symbol,at=clock();
+    const government=feed==='events',facts=feed==='facts',id=government?'events':facts?'facts-'+symbol:symbol,at=clock();
     let data=reports.get(id);
     if(!data||at-data.at>900000){
       if(at-publicAt<300)return fail('quota');
       publicAt=at;
       const url=government?'https://www.bls.gov/schedule/news_release/bls.ics':
+        facts?'https://data.sec.gov/api/xbrl/companyfacts/CIK'+issuers[symbol]+'.json':
         'https://data.sec.gov/submissions/CIK'+issuers[symbol]+'.json';
       const r=await request(new URL(url),{headers:{'User-Agent':'Korlix Elroy Practice (https://korlixdeveloper.com)',
         Accept:government?'text/calendar, text/plain':'application/json'},redirect:'error',signal:AbortSignal.timeout(5000)});
-      if(!r.ok||Number(r.headers?.get('content-length'))>8000000)return fail('network');
+      if(!r.ok||Number(r.headers?.get('content-length'))>18000000)return fail('network');
       const body=await r.text();
-      if(body.length>8000000)return fail('network');
-      data={at,raw:government?body:JSON.parse(body)};
+      if(body.length>18000000)return fail('network');
+      const doc=government?body:JSON.parse(body);
+      data={at,raw:facts?results(doc,symbol,at):doc};
       reports.set(id,data);
     }
+    if(facts)return data.raw?{ok:true,source:'SEC',feed:'facts',checked:clock(),facts:data.raw}:fail('missing');
     const items=government?releases(data.raw,at):filings(data.raw,symbol,feed,at);
     return items.length?{ok:true,source:government?'BLS':'SEC',feed,checked:clock(),items}:fail('missing');
   }
-  async function read({symbols,chart,period,feed}) {
+  async function read({symbols,chart,period,feed,replayDay}) {
     if(feed)return bulletin(symbols[0],feed);
     if(!key?.trim())return fail('setup');
     const at=clock();
+    if(replayDay){
+      if(replayDay>=eastern(at).date||at-Date.parse(replayDay)>1830*86400000)return fail('request');
+      const key='day-'+symbols[0]+'-'+replayDay;
+      const hit=cache.get(key);
+      let bar=hit?.bar;
+      if(!bar){
+        const data=await get('time_series',{symbol:symbols[0],country:'United States',interval:'1day',adjust:'splits',
+          start_date:replayDay,end_date:replayDay,order:'desc',outputsize:'1'},1);
+        bar=replayBar(data,symbols[0],replayDay);
+        if(bar&&cache.size<75)cache.set(key,{bar,at});
+      }
+      return bar?{ok:true,source:'Twelve Data',checked:clock(),bar}:fail('missing');
+    }
     const needed=symbols.filter(s=>!cache.has(s) || at-cache.get(s).at>12000);
     // A three-fund summary followed immediately by a six-stock watchlist
     // can exceed the eight-symbol allowance. Get as many new quotes as fit.
@@ -221,7 +280,7 @@ export function createMarket({key=process.env.ELROY_TWELVE_DATA_KEY,request=fetc
     const query=marketQuery(input);
     if(!query)return fail('request');
     const id=JSON.stringify(query);
-    if(!pending.has(id))pending.set(id,read(query).catch(()=>fail('network')).finally(()=>pending.delete(id)));
+    if(!pending.has(id))pending.set(id,read(query).catch(e=>fail(['quota','access'].includes(e)?e:'network')).finally(()=>pending.delete(id)));
     return pending.get(id);
   };
 }

@@ -183,7 +183,7 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
   app.post(root+'/market',route(async (req,res)=>{
     limit(req);
     const query=marketQuery(req.body);
-    need(query && Object.keys(req.body).every(k=>['symbols','chart','proof','period','feed'].includes(k)),400);
+    need(query && Object.keys(req.body).every(k=>['symbols','chart','proof','period','feed','replayDay'].includes(k)),400);
     const row=await link();
     need(row.key_id && row.paired_at);
     if(req.headers.authorization) {
@@ -220,7 +220,7 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
       if(twoWay){
         need(seconds>=15,429);
         need(!res.destroyed,503);
-        provider=await duplex.open(req.body,sponsor,req.get('X-Elroy-Coaching'),req.get('X-Elroy-Greeting'));
+        provider=await duplex.open(req.body,sponsor,req.get('X-Elroy-Coaching'),req.get('X-Elroy-Greeting'),req.get('X-Elroy-Conversation'));
         answer=provider.sdp;
         await duplex.start(sponsor,held.sessionId,seconds,provider.id);
         tracked=true;

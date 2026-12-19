@@ -9392,7 +9392,7 @@ registerElroyVoice(app,{
   store:linkStore(supabaseAdmin),
   duplex:{
     ready:()=>modelCatalogAccess[ELROY_LIVE_MODEL]==='visible',
-    open:async (offer,{user},coaching,greeting)=>connectElroyLive({offer,coaching,greeting,
+    open:async (offer,{user},coaching,greeting,conversation)=>connectElroyLive({offer,coaching,greeting,conversation,
       apiKey:korlixLiveConvoEnvStringV1('OPENAI_API_KEY'),
       safetyIdentifier:await korlixLiveConvoSafetyIdentifierV1(user.id),
       close:id=>closeLive(id,process.env.OPENAI_API_KEY)}),
