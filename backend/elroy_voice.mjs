@@ -196,6 +196,7 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
         input.keyId===row.key_id && !input.attestation && pending.delete(id));
       proof(row,input);
     }
+    if(query.chart && req.get('X-Elroy-Chart')==='ohlcv-1')query.series=true;
     res.json(await market(query));
   }));
 

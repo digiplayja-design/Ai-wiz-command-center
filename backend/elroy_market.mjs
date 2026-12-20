@@ -21,6 +21,42 @@ function daily(data,quote,period){
   if(dates.length<2||Date.parse(dates[0])-start>5*86400000||end-Date.parse(dates.at(-1))>5*86400000)return null;
   return {period,from:dates[0],to:dates.at(-1),points:dates.map(d=>map.get(d)),dates};
 }
+// Opt-in OHLCV series for the new chart renderer. Older clients retain the
+// small close-only response. A missing value can never become a made-up wick.
+// Daily warm-up rows predate the requested view and are not separate calls.
+function chartSeries(data,q,period,now) {
+  const daily=!!period;
+  if(!us(data?.meta,q.symbol)||data.meta.interval!==(daily?'1day':'1min')||
+     !Array.isArray(data.values)||data.values.length>(daily?1700:390))return null;
+  const rows=new Map(),end=Date.parse(q.day);
+  for(const bar of data.values) {
+    const dt=bar?.datetime;
+    let key;
+    if(daily){
+      if(!dayOK(dt))return null;
+      const t=Date.parse(dt);
+      if(t>end || end-t>2500*86400000 || [0,6].includes(new Date(t).getUTCDay()))continue;
+      key=dt;
+    }else{
+      if(typeof dt!=='string'||!/^20\d\d-\d\d-\d\d [0-2]\d:[0-5]\d:00$/.test(dt)||!dayOK(dt.slice(0,10))||+dt.slice(11,13)>23)return null;
+      const t=Date.parse(dt.replace(' ','T')+'Z');
+      if(!validTime(t,now)||t>q.ms)continue;
+      const stamp=eastern(t);
+      if(stamp.date!==q.day||stamp.minute<570||stamp.minute>=960)continue;
+      key=stamp.time;
+    }
+    const prices=[bar.open,bar.high,bar.low,bar.close];
+    if(!prices.every(v=>typeof v==='number'||typeof v==='string'))return null;
+    const [o,h,l,c]=prices.map(cents);
+    if(!o||!h||!l||!c||l>Math.min(o,c)||h<Math.max(o,c)||rows.has(key))return null;
+    const vol=bar.volume;
+    const v=(typeof vol==='string'||typeof vol==='number')&&/^\d{1,15}$/.test(String(vol))?Number(vol):null;
+    rows.set(key,[key,o,h,l,c,v]);
+  }
+  if(rows.size<2)return null;
+  const sorted=[...rows.values()].sort((a,b)=>a[0].localeCompare(b[0]));
+  return {version:1,symbol:q.symbol,day:q.day,interval:daily?'day':'minute',rows:sorted};
+}
 // No external headlines, HTML, prompts or links reach the model. Return a
 // finite event code, a filing/release date, and a verified issuer only.
 function filings(data,symbol,feed,now){
@@ -66,9 +102,9 @@ export function marketQuery(input) {
   }
   if(input.period!==undefined){
     if(!input.chart||typeof input.period!=='string'||!Object.hasOwn(horizons,input.period))return null;
-    return {symbols:list,chart:true,period:input.period};
+    return {symbols:list,chart:true,period:input.period,...(input.series===true?{series:true}:{})};
   }
-  return {symbols:list,chart:input.chart};
+  return {symbols:list,chart:input.chart,...(input.chart&&input.series===true?{series:true}:{})};
 }
 
 const fmt = new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',
@@ -214,7 +250,7 @@ export function createMarket({key=process.env.ELROY_TWELVE_DATA_KEY,request=fetc
     const items=government?releases(data.raw,at):filings(data.raw,symbol,feed,at);
     return items.length?{ok:true,source:government?'BLS':'SEC',feed,checked:clock(),items}:fail('missing');
   }
-  async function read({symbols,chart,period,feed,replayDay}) {
+  async function read({symbols,chart,period,feed,replayDay,series}) {
     if(feed)return bulletin(symbols[0],feed);
     if(!key?.trim())return fail('setup');
     const at=clock();
@@ -266,15 +302,16 @@ export function createMarket({key=process.env.ELROY_TWELVE_DATA_KEY,request=fetc
       return row;
     }).filter(Boolean);
     if(!quotes.length)return fail(error);
-    let chartData=null;
+    let chartData=null,ohlcv=null;
     if(chart && (period || !['pre','after'].includes(quotes[0].session))) {
       try{
         const data=await get('time_series',{symbol:symbols[0],country:'United States',interval:period?'1day':'1min',
-          order:'desc',...(period?{adjust:'splits',outputsize:({week:'10',month:'32',year:'270',fiveYears:'1320'})[period]}:{outputsize:'390',timezone:'UTC'})},1);
+          order:'desc',...(period?{adjust:'splits',outputsize:(series?{week:'310',month:'340',year:'590',fiveYears:'1650'}:{week:'10',month:'32',year:'270',fiveYears:'1320'})[period]}:{outputsize:'390',timezone:'UTC'})},1);
+        if(series)ohlcv=chartSeries(data,quotes[0],period,clock());
         chartData=period?daily(data,quotes[0],period):bars(data,quotes[0],clock());
       }catch{ /* A chart failure must not replace the actual quote. */ }
     }
-    return {ok:true,source:'Twelve Data',checked:clock(),quotes,chart:chartData};
+    return {ok:true,source:'Twelve Data',checked:clock(),quotes,chart:chartData,...(series?{series:ohlcv}:{})};
   }
   return async input=>{
     const query=marketQuery(input);
