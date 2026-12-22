@@ -213,8 +213,9 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
   app.post(root+'/signals',route(async (req,res)=>{
     limit(req);
     need(watch,503);
-    need(req.body&&Object.keys(req.body).every(k=>k==='proof'),400);
+    need(req.body&&Object.keys(req.body).every(k=>k==='proof'||k==='archive'&&req.body.archive===true),400);
     const row=await pairedReader(req);
+    if(req.body.archive===true)return res.json({version:1,checks:await watch.archive(row)});
     const report=await watch.read(row);
     res.json(report||{ok:false});
   }));

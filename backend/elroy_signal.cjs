@@ -32,7 +32,7 @@ const Hourly=(()=>{
     const end=open&&hours>=1?(Math.floor(now/60000)-(minute-endMinute))*60000:0;
     const hour=Math.floor(endMinute/60);
     const label=end?(hour%12||12)+':30 '+(hour<12?'AM':'PM'):'';
-    return {known,trading,minute,open,close,end,endMinute,label,
+    return {known,day,trading,minute,open,close,end,endMinute,label,
       due:!!end&&now>=end+delay&&now<end+life};
   }
   const price=x=>Number.isSafeInteger(x)&&x>0&&x<=100000000;
@@ -51,7 +51,10 @@ const Hourly=(()=>{
     }
     const fast=moving(values,9),slow=moving(values,21);
     return {symbol,close:values.at(-1),open5:rows.at(-5)[1],fast:Math.round(fast.at(-1)),slow:Math.round(slow.at(-1)),
-      beforeFast:Math.round(fast.at(-6)),beforeSlow:Math.round(slow.at(-6))};
+      beforeFast:Math.round(fast.at(-6)),beforeSlow:Math.round(slow.at(-6)),
+      // Keep only eight completed bars. Both curves use all closes from the open.
+      strip:rows.slice(-8).map((bar,j)=>[endMinute-8+j,...bar.slice(1,5),
+        Math.round(fast.at(j-8)),Math.round(slow.at(j-8))])};
   }
   // Ignore direction text from the network. Mixed evidence and cent-level ties
   // mean WAIT. Missing observations are a different state from WAIT.
@@ -61,6 +64,24 @@ const Hourly=(()=>{
     if(r.close<r.fast&&r.fast<r.slow&&r.fast<r.beforeFast&&r.slow<r.beforeSlow&&r.close<r.open5)return 'sell';
     return 'wait';
   }
+  function evidence(r){
+    const sideId=side(r);
+    if(sideId==='missing')return null;
+    const checks=[r.close-r.fast,r.fast-r.slow,r.fast-r.beforeFast,r.slow-r.beforeSlow,r.close-r.open5];
+    const up=checks.filter(n=>n>0).length,down=checks.filter(n=>n<0).length;
+    return {side:sideId,up,down,even:5-up-down,checks:checks.map(Math.sign)};
+  }
+  // Never import provider strings or executable annotations. A bad thumbnail
+  // cannot silently turn into a chart from another time or another stock.
+  function excerpt(row,endMinute){
+    const a=row.strip;
+    if(!Array.isArray(a)||a.length!==8||!a.every((b,i)=>Array.isArray(b)&&b.length===7&&
+      b[0]===endMinute-8+i&&b.slice(1).every(price)&&b[2]>=Math.max(b[1],b[4])&&b[3]<=Math.min(b[1],b[4])))return;
+    const last=a.at(-1),prior=a.at(-6);
+    if(last[4]!==row.close||last[5]!==row.fast||last[6]!==row.slow||
+       prior[5]!==row.beforeFast||prior[6]!==row.beforeSlow||a.at(-5)[1]!==row.open5)return;
+    return a.map(b=>b.slice());
+  }
   function valid(r,now){
     const s=session(now);
     return !!s.end&&r?.version===1&&r.source==='Twelve Data'&&r.end===s.end&&
@@ -69,6 +90,30 @@ const Hourly=(()=>{
         const row=r.rows[i];
         return row?.symbol===id&&(Object.keys(row).length===1||fields.every(k=>price(row[k])));
       });
+  }
+  // History is graded separately from the current report. Never call valid()
+  // with the present hour to make an earlier observation appear current.
+  function records(list,now){
+    if(!Array.isArray(list)||list.length>6)return [];
+    const today=session(now).day,seen=new Set(),out=[];
+    for(const r of list){
+      if(!Number.isSafeInteger(r?.end)||r.end<=0||r.end>now||!Number.isSafeInteger(r.checked)||r.checked>now+5000)continue;
+      const s=session(r.end);
+      if(s.day!==today||s.end!==r.end||!valid(r,r.end+life))continue;
+      if(seen.has(r.end))return [];
+      seen.add(r.end);
+      const rows=r.rows.map(x=>{
+        const row={symbol:x.symbol};
+        if(side(x)!=='missing'){
+          for(const field of fields)row[field]=x[field];
+          const strip=excerpt(x,s.endMinute);
+          if(strip)row.strip=strip;
+        }
+        return row;
+      });
+      out.push({version:1,source:'Twelve Data',end:r.end,checked:r.checked,rows});
+    }
+    return out.sort((a,b)=>a.end-b.end);
   }
   function summary(rows,display) {
     const group=id=>rows.filter(r=>side(r)===id).map(r=>display(r.symbol));
@@ -80,6 +125,6 @@ const Hourly=(()=>{
     if(missing.length)parts.push('No fresh data for '+missing.join(', ')+'.');
     return parts.join(' ');
   }
-  return {tickers,holidays,shortDays,session,delay,life,moving,measure,valid,side,summary};
+  return {tickers,holidays,shortDays,session,delay,life,moving,measure,valid,side,evidence,records,summary};
 })();
 module.exports=Hourly;

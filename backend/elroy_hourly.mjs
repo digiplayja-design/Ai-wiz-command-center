@@ -30,6 +30,8 @@ export function hourlyStore(db){
   };
 }
 
+const extractToday=(report,now)=>Hourly.records([...(Array.isArray(report?.previous)?report.previous:[]),report],now);
+
 export function createWatch({storage,link,market,clock=Date.now,send=null,preload=false}){
   async function register(row,token){
     if(!paired(row,clock())||!(token===null||send&&tokenOK(token)))return false;
@@ -42,6 +44,14 @@ export function createWatch({storage,link,market,clock=Date.now,send=null,preloa
       if(await storage.change(old,{binding:b,device_token:token}))return true;
     }
     return false;
+  }
+
+  async function archive(row){
+    // A catch-up is read-only, including after the close and during a quota pause.
+    if(!paired(row,clock()))return [];
+    const state=await storage.read(),current=await link();
+    if(!paired(current,clock())||binding(current)!==binding(row))return [];
+    return extractToday(state.report,clock());
   }
 
   async function read(row){
@@ -61,9 +71,10 @@ export function createWatch({storage,link,market,clock=Date.now,send=null,preloa
     if(!Hourly.valid(report,clock())||!Hourly.session(clock()).due)return null;
     const current=await link();
     if(!paired(current,clock())||binding(current)!==binding(row))return null;
-    // Keep one dated practice result. The client always recomputes the
-    // directions from the numeric inputs before reading them aloud.
-    report={...report,directions:report.rows.map(r=>Hourly.side(r))};
+    // A single revision holds the current scan and at most five older ones.
+    // A new Eastern session replaces the previous day's excerpts.
+    const previous=extractToday(hold.report,clock()).filter(r=>r.end<report.end).slice(-5);
+    report={...report,directions:report.rows.map(r=>Hourly.side(r)),previous};
     const result=await storage.change(hold,{report,lease_until:0});
     return result?.report??null;
   }
@@ -98,7 +109,7 @@ export function createWatch({storage,link,market,clock=Date.now,send=null,preloa
       body:Hourly.summary(report.rows,x=>company[x])+' No trades made.'});
     if(result==='invalid')await storage.change(claimed,{device_token:null});
   }
-  return {read,register,tick};
+  return {read,register,tick,archive};
 }
 
 export function startWatch({store,market,available,clock}){
@@ -111,7 +122,8 @@ export function startWatch({store,market,available,clock}){
     const linked=paired(row,clock());
     const ready=tokenOK(state.device_token)&&linked&&binding(row)===state.binding;
     const mode=!linked?'unpaired':send&&ready?'alerts':preload&&!state.binding?'monitoring':'standby';
-    console.info('[elroy-hourly] storage ready, mode='+mode+', provider='+(send?'configured':'off'));
+    const count=linked?extractToday(state.report,clock()).length:0;
+    console.info('[elroy-hourly] storage ready, mode='+mode+', provider='+(send?'configured':'off')+', history=today, checks='+count);
   }).catch(()=>console.warn('[elroy-hourly] storage unavailable'));
   if(send||preload){
     let active=false,last=0;
