@@ -1,5 +1,6 @@
 // Private, read-only US quote snapshots for one paired practice iPad.
 // Never accept a URL, key, exchange, raw utterance or account from a caller.
+import Hourly from './elroy_signal.cjs';
 export const watch = ['META','AMZN','WMT','MSFT','NVDA','TSLA'];
 const extra = ['AAPL','COST','GOOGL','AMD','NFLX','DIS'];
 const universe = new Set([...watch,...extra,'SPY','QQQ','DIA']);
@@ -313,13 +314,42 @@ export function createMarket({key=process.env.ELROY_TWELVE_DATA_KEY,request=fetc
     }
     return {ok:true,source:'Twelve Data',checked:clock(),quotes,chart:chartData,...(series?{series:ohlcv}:{})};
   }
-  return async input=>{
+  const lookup=async input=>{
     const query=marketQuery(input);
     if(!query)return fail('request');
     const id=JSON.stringify(query);
     if(!pending.has(id))pending.set(id,read(query).catch(e=>fail(['quota','access'].includes(e)?e:'network')).finally(()=>pending.delete(id)));
     return pending.get(id);
   };
+  // One guarded request for the regular session and six intraday series.
+  // All seven credits share the same limits as manual price and chart requests.
+  lookup.hourly=async end=>{
+    const at=clock(),s=Hourly.session(at);
+    if(!key?.trim()||!s.due||s.end!==end)return null;
+    if(at<pause||minute.filter(t=>at-t<60000).length>1||day.filter(t=>at-t<86400000).length>793)return null;
+    const empty=()=>Hourly.tickers.map(symbol=>({symbol}));
+    const report=rows=>({version:1,source:'Twelve Data',end,checked:clock(),rows});
+    const dayOf=eastern(end).date;
+    // SPY is only a session check. Never use it as a substitute for a stock.
+    let guard;
+    try{
+      const status=await get('quote',{symbol:'SPY',country:'United States',interval:'1day'},1);
+      guard=readQuote(status,'SPY',clock());
+    }catch(e){if(e==='quota')return null;}
+    if(guard?.session!=='regular'||guard.delayed||guard.ms<end-60000||guard.day!==dayOf)return report(empty());
+    const rows=await Promise.all(Hourly.tickers.map(async symbol=>{
+      try{
+        const data=await get('time_series',{symbol,country:'United States',interval:'1min',
+          order:'desc',outputsize:'390',timezone:'UTC',prepost:'false'},1);
+        // A bar timestamp is its start. Exclude anything in the next hour,
+        // including the still-forming minute at the boundary.
+        const series=chartSeries(data,{symbol,day:dayOf,ms:end-1},undefined,clock());
+        return Hourly.measure(symbol,series?.rows,s.endMinute);
+      }catch{return {symbol};}
+    }));
+    return report(rows);
+  };
+  return lookup;
 }
 
 // Check the stock and ETF feeds once at process start. No polling, no price,

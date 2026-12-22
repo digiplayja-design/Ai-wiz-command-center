@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { verifyAssertion, verifyAttestation } from 'node-app-attest';
+import {startWatch,hourlyStore,tokenOK} from './elroy_hourly.mjs';
 import {startMarket,marketQuery} from './elroy_market.mjs';
 import {ELROY_LIVE_MODEL,liveOffer} from './elroy_live.mjs';
 
@@ -16,6 +17,7 @@ function need(condition, status=403) { if (!condition) throw new Closed(status);
 
 export function linkStore(db) {
   return {
+    hourly:hourlyStore(db),
     async read() {
       const result = await db.from('elroy_voice_link').select(fields).eq('slot',1).maybeSingle();
       need(!result.error,503);
@@ -107,7 +109,8 @@ function clientQuota(usage) {
 }
 
 export function registerElroyVoice(app, {express,store,owner,available,quota,reserve,cancel,dial,report,duplex,
-                                       proof=appleProof, clock=Date.now, market=startMarket()}) {
+                                       proof=appleProof, clock=Date.now, market=startMarket(),
+                                       watch=startWatch({store,market,available,clock})}) {
   // Single-use challenges are bounded, never persisted, and expire on restart.
   // The paired key and the last assertion counter survive deploys.
   const pending = new Map(), requests = new Map();
@@ -154,16 +157,18 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
     const row=await link();
     need(row.key_id==null || row.key_id===supplied);
     const challenge=opaque();
-    const quotes=req.body?.purpose==='market';
-    if(quotes)need(!!row.key_id);
-    pending.set(challenge,{until:clock()+90000,key:row.key_id,quotes});
+    const quotes=req.body?.purpose==='market',alert=req.body?.purpose==='alerts';
+    if(quotes||alert)need(!!row.key_id);
+    const digest=alert?req.body?.digest:null;
+    if(alert)need(watch&&row.paired_at&&typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),400);
+    pending.set(challenge,{until:clock()+90000,key:row.key_id,quotes,digest});
     res.json({ok:true,challenge,enroll:row.key_id==null});
   }));
   app.post(root+'/unlock',route(async (req,res)=>{
     limit(req);
     const input=req.body, id=input?.challenge;
     const attempt=pending.get(id);
-    need(attempt && !attempt.quotes && attempt.until>clock());
+    need(attempt && !attempt.quotes && !attempt.digest && attempt.until>clock());
     const row=await link();
     need(attempt.key===row.key_id && (!row.key_id || row.key_id===input.keyId));
     if (['opening','active'].includes(row.phase) && Date.parse(row.expires_at)>clock()) throw new Closed(409);
@@ -184,6 +189,12 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
     limit(req);
     const query=marketQuery(req.body);
     need(query && Object.keys(req.body).every(k=>['symbols','chart','proof','period','feed','replayDay'].includes(k)),400);
+    const row=await pairedReader(req);
+    if(query.chart && req.get('X-Elroy-Chart')==='ohlcv-1')query.series=true;
+    res.json(await market(query));
+  }));
+
+  async function pairedReader(req){
     const row=await link();
     need(row.key_id && row.paired_at);
     if(req.headers.authorization) {
@@ -196,8 +207,31 @@ export function registerElroyVoice(app, {express,store,owner,available,quota,res
         input.keyId===row.key_id && !input.attestation && pending.delete(id));
       proof(row,input);
     }
-    if(query.chart && req.get('X-Elroy-Chart')==='ohlcv-1')query.series=true;
-    res.json(await market(query));
+    return row;
+  }
+
+  app.post(root+'/signals',route(async (req,res)=>{
+    limit(req);
+    need(watch,503);
+    need(req.body&&Object.keys(req.body).every(k=>k==='proof'),400);
+    const row=await pairedReader(req);
+    const report=await watch.read(row);
+    res.json(report||{ok:false});
+  }));
+
+  // A push registration is a separate, purpose-bound App Attest operation.
+  // A voice ticket, a quote proof or a replay cannot change a destination.
+  app.post(root+'/alerts',route(async (req,res)=>{
+    limit(req);
+    need(watch,503);
+    const {token,proof:input}=req.body||{};
+    need((token===null||tokenOK(token))&&Object.keys(req.body).every(k=>['token','proof'].includes(k)),400);
+    const id=input?.challenge,attempt=pending.get(id),row=await link();
+    need(row.key_id&&row.paired_at&&attempt?.digest===hash(token??'off')&&attempt.until>clock()&&
+         attempt.key===row.key_id&&input.keyId===row.key_id&&!input.attestation&&pending.delete(id));
+    proof(row,input);
+    need(await watch.register(row,token),503);
+    res.json({ok:true});
   }));
 
   // Existing installations keep their receive-only contract. Only the
