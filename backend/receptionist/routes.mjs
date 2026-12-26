@@ -5,6 +5,7 @@ import {adminIds} from '../directory/core.mjs';
 import {directoryPassport} from '../directory/passport.mjs';
 import {ReceptionistError,fail,text,uuid,settings,messages,publicKnowledge,equalSecret,sessionSecret,VOICES,safeError} from './core.mjs';
 import {receptionistProvider} from './provider.mjs';
+import {registerPrivateTrial} from './private-trial.mjs';
 import {receptionistBooking} from './booking.mjs';
 import {SchedulingError} from '../scheduling/core.mjs';
 
@@ -156,6 +157,7 @@ export function registerReceptionist(app,{database,requireUser,scheduling,genera
       else errorResponse(r,e);
     }finally{clearInterval(heartbeat);}
   });
+  registerPrivateTrial(app,{database,environment,voiceAccess,now});
   async function cleanup(){try{await command(null,'cleanup');}catch{console.warn('[Receptionist] Usage reconciliation will retry.');}}
   const timer=autoStart?setInterval(cleanup,60000):null;timer?.unref();
   return {stop:()=>clearInterval(timer),cleanup,turn};
