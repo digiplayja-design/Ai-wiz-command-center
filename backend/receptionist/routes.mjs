@@ -6,10 +6,11 @@ import {directoryPassport} from '../directory/passport.mjs';
 import {ReceptionistError,fail,text,uuid,settings,messages,publicKnowledge,equalSecret,sessionSecret,VOICES,safeError} from './core.mjs';
 import {receptionistProvider} from './provider.mjs';
 import {registerPrivateTrial} from './private-trial.mjs';
+import {createKNovaIphone} from './iphone-alerts.mjs';
 import {receptionistBooking} from './booking.mjs';
 import {SchedulingError} from '../scheduling/core.mjs';
 
-export function registerReceptionist(app,{database,requireUser,scheduling,generate,voiceAccess,previewAccess,previewCharge,environment=process.env,fetcher=fetch,now=Date.now,autoStart=true,store}={}){
+export function registerReceptionist(app,{database,requireUser,scheduling,generate,voiceAccess,previewAccess,previewCharge,environment=process.env,fetcher=fetch,now=Date.now,autoStart=true,store,apnsRequest}={}){
   const admins=adminIds(environment),provider=receptionistProvider(environment,fetcher),passport=directoryPassport(database,environment);
   const limits=new Map(),prefix='/api/directory/owner/:business/receptionist';
   const admin=u=>admins.has(u?.id?.toLowerCase());
@@ -46,6 +47,13 @@ export function registerReceptionist(app,{database,requireUser,scheduling,genera
       setupStatus:!data.published?'publish_passport':!data.line?'connect_phone':!provider.ready?'platform_setup':data.settings.enabled===true?'ready':'paused'});
   }));
   app.post(prefix,owner(async(q,r,u,id)=>r.json(await command(u,'save',id,settings(q.body)))));
+  const iphone=createKNovaIphone({database,environment,now,autoStart,apnsRequest});
+  app.post(prefix+'/alerts',owner(async(q,r,u,id)=>{
+    const scope=q.korlixReceiptAppSession?.client_app;
+    if(scope && scope!=='korlix_ai')fail('Use the KORLIX AI app to manage these alerts.',403);
+    if(['enable','test'].includes(q.body?.action))rate('knova:'+u.id,4);
+    r.json(await iphone.configure(u.id,id,q.body));
+  }));
   app.post(prefix+'/pause',owner(async(q,r,u,id)=>r.json(await command(u,'pause',id))));
   app.post(prefix+'/calls/:call/handled',owner(async(q,r,u,id)=>r.json(await command(u,'handled',id,{call_id:uuid(q.params.call)}))));
   app.get(prefix+'/lines',owner(async(q,r,u,id)=>{
@@ -160,5 +168,5 @@ export function registerReceptionist(app,{database,requireUser,scheduling,genera
   registerPrivateTrial(app,{database,environment,voiceAccess,now});
   async function cleanup(){try{await command(null,'cleanup');}catch{console.warn('[Receptionist] Usage reconciliation will retry.');}}
   const timer=autoStart?setInterval(cleanup,60000):null;timer?.unref();
-  return {stop:()=>clearInterval(timer),cleanup,turn};
+  return {stop:()=>{clearInterval(timer);iphone.stop();},cleanup,turn};
 }
