@@ -6,6 +6,7 @@ import {directoryPassport} from '../directory/passport.mjs';
 import {ReceptionistError,fail,text,uuid,settings,messages,publicKnowledge,equalSecret,sessionSecret,VOICES,safeError} from './core.mjs';
 import {receptionistProvider} from './provider.mjs';
 import {registerPrivateTrial} from './private-trial.mjs';
+import {registerRiciSales} from './rici-sales.mjs';
 import {createKNovaIphone} from './iphone-alerts.mjs';
 import {receptionistBooking} from './booking.mjs';
 import {SchedulingError} from '../scheduling/core.mjs';
@@ -116,6 +117,8 @@ export function registerReceptionist(app,{database,requireUser,scheduling,genera
     r.set('Cache-Control','no-store');
     try{
       providerAuth(q);const m=q.body?.message||{},callId=uuid(m.call?.id),phoneId=text(m.call?.phoneNumberId||m.phoneNumber?.id,100,true);
+      // The sales line must never fall back to the separately billed custom model.
+      if(phoneId===environment.KORLIX_RICI_PHONE_ID)fail('Use the dedicated sales route.',403);
       rate('provider:'+phoneId,100);
       if(m.type==='assistant-request'){
         if(!generate||!voiceAccess)fail('The business receptionist is temporarily unavailable.',503);
@@ -165,7 +168,8 @@ export function registerReceptionist(app,{database,requireUser,scheduling,genera
       else errorResponse(r,e);
     }finally{clearInterval(heartbeat);}
   });
-  registerPrivateTrial(app,{database,environment,voiceAccess,now});
+  if(environment.KORLIX_RICI_PHONE_ID) registerRiciSales(app,{database,environment,voiceAccess,now,command,rate});
+  else registerPrivateTrial(app,{database,environment,voiceAccess,now});
   async function cleanup(){try{await command(null,'cleanup');}catch{console.warn('[Receptionist] Usage reconciliation will retry.');}}
   const timer=autoStart?setInterval(cleanup,60000):null;timer?.unref();
   return {stop:()=>{clearInterval(timer);iphone.stop();},cleanup,turn};

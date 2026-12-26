@@ -52,7 +52,7 @@ export function createKNovaIphone({database, environment = process.env, now = Da
   let business, authorize, busy = false, stopped = false, nextWarning = 0;
   const requested = environment.KORLIX_KNOVA_APNS_ENABLED === 'true';
   try {
-    business = uuid(environment.KORLIX_TRIAL_BUSINESS_ID).toLowerCase();
+    business = uuid(environment.KORLIX_RICI_BUSINESS_ID || environment.KORLIX_TRIAL_BUSINESS_ID).toLowerCase();
     if (requested && database?.rpc) authorize = credentials(environment, now);
   } catch { /* Misconfiguration must leave the rest of the server running. */ }
   const available = !!authorize;
@@ -79,7 +79,8 @@ export function createKNovaIphone({database, environment = process.env, now = Da
   async function send({token, binding}, kind, id) {
     const target = productionToken({token, app_id: app, environment: 'production'});
     const body = JSON.stringify({
-      aps: {category: 'KNOVA_SALES', sound: 'default', alert: {title: 'K-Nova', body: messages[kind]}},
+      aps: {category: 'KNOVA_SALES', sound: 'default', alert: {
+        title: environment.KORLIX_RICI_PHONE_ID && kind !== 'test' ? 'Rici' : 'K-Nova', body: messages[kind]}},
       knova: {binding: uuid(binding).toLowerCase(), kind},
     });
     try {

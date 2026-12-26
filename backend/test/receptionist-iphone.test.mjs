@@ -240,3 +240,14 @@ test('database faults never expose error text, actor or device details in API re
   for (const value of [f.token,f.owner,f.binding,f.device]) assert.ok(!output.includes(value));
   api.stop();
 });
+
+test('Rici lead and callback pushes use the existing app category without caller data', async()=>{
+  const f=fixture({KORLIX_RICI_PHONE_ID:randomUUID()});
+  f.items.push(f.job('lead'),f.job('callback'));
+  await f.worker.poll();
+  assert.deepEqual(f.pushes.map(p=>JSON.parse(p.body).aps.alert),[
+    {title:'Rici',body:'You have a new sales lead.'},
+    {title:'Rici',body:'You have a new callback request.'}
+  ]);
+  assert.ok(f.pushes.every(p=>JSON.parse(p.body).aps.category==='KNOVA_SALES'));
+});
