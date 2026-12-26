@@ -7,6 +7,8 @@ const events = '/api/receptionist/trial/events';
 const completions = '/api/receptionist/trial/model/chat/completions';
 const reserve = 'korlix_live_convo_reserve_session';
 const report = 'korlix_live_convo_report_usage';
+const sales = '/api/receptionist/trial/sales';
+const saveLead = 'korlix_save_private_sales_request';
 const root = 'https://sales.example.test';
 
 function fixture(register = registerPrivateTrial, generate) {
@@ -44,6 +46,7 @@ function fixture(register = registerPrivateTrial, generate) {
     limits: { tier: 'enterprise', monthlySeconds: 3600, monthlyTokens: 100000, monthlySessions: 50 }
   };
   const writes = [], rpcs = [], consumed = new Set();
+  const leadReply = { data: { saved: true }, error: null };
   const database = {
     from(table) {
       const filters = [];
@@ -66,6 +69,8 @@ function fixture(register = registerPrivateTrial, generate) {
         assert.ok(key, 'session key required');
         if (consumed.has(key)) return { data: { allowed: false, reason: 'duplicate' }, error: null };
         consumed.add(key);
+      } else if (name === saveLead && environment.KORLIX_TRIAL_SALES === 'true') {
+        return structuredClone(leadReply);
       } else if (name !== report) {
         writes.push(name);
         throw new Error('Unexpected RPC');
@@ -105,7 +110,7 @@ function fixture(register = registerPrivateTrial, generate) {
   const headers = { authorization: 'Bearer ' + secret, 'x-korlix-trial': environment.KORLIX_TRIAL_TAG };
   const ring = (body = request(), auth = headers) => send(events, auth, body);
   return { boot, handlers, request, ring, headers, send, rows, settings, access, environment, clock, opens,
-    rpcs, writes, secret, consumed };
+    rpcs, writes, secret, consumed, leadReply };
 }
 
 test('disabled by default with no trial configuration', () => {
@@ -352,4 +357,190 @@ test('a changed caller number between fields is denied',async()=>{
   const f=fixture();f.boot();const e=f.request();e.message.customer={number:'+12025550111'};
   assert.equal((await f.ring(e)).statusCode,403);
   assert.equal(f.rpcs.length,0);
+});
+
+const lead = {
+  name: 'Pat Test', business: 'Test Co', phone: '2025550147', project: 'A dispatch app',
+  callback: true, window: 'Monday 2 PM Eastern'
+};
+
+async function salesCall(register = registerPrivateTrial, generate) {
+  const f = fixture(register, generate);
+  f.environment.KORLIX_TRIAL_SALES = 'true';
+  f.boot();
+  const id = randomUUID();
+  const a = (await f.ring(f.request(id))).body.assistant;
+  const tool = a.model.tools[0];
+  const headers = tool.server.headers;
+  const payload = (overrides = {}) => ({ message: {
+    type: 'tool-calls',
+    call: { id, phoneNumberId: f.environment.KORLIX_TRIAL_PHONE_ID },
+    toolCallList: [{ id: 'call_123', type: 'function', function: {
+      name: 'save_test_lead', arguments: { ...lead, consent: 'Yes, save it', ...overrides }
+    } }]
+  } });
+  const submit = (body = payload(), auth = headers) => f.send(sales, auth, body);
+  const saves = () => f.rpcs.filter(r => r.name === saveLead);
+  return { f, a, tool, id, headers, payload, submit, saves };
+}
+
+function checkToolResponse(res, key) {
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.results.length, 1);
+  const result = res.body.results[0];
+  assert.equal(result.toolCallId, 'call_123');
+  assert.equal(typeof result[key], 'string');
+  assert.ok(result[key].trim());
+  assert.doesNotMatch(result[key], /[\r\n]/);
+  assert.equal(result[key === 'result' ? 'error' : 'result'], undefined);
+}
+
+test('private sales requires explicit opt-in', async () => {
+  for (const setting of [undefined, 'false', '0']) {
+    const f = fixture();
+    if (setting !== undefined) f.environment.KORLIX_TRIAL_SALES = setting;
+    f.boot();
+    assert.equal(f.handlers.has(sales), false);
+    checkManagedAssistant(f, (await f.ring()).body.assistant);
+  }
+});
+
+test('only a scoped, synchronous sales function is exposed in the two-minute test', async () => {
+  const { f, a, tool, headers } = await salesCall();
+  assert.equal(a.maxDurationSeconds, 120);
+  assert.equal(a.model.provider, 'openai');
+  assert.equal(a.model.url, undefined);
+  assert.equal(a.model.tools.length, 1);
+  assert.equal(a.voice.provider, 'vapi');
+  assert.equal(a.voice.voiceId, 'Savannah');
+  assert.equal(a.transcriber.provider, 'deepgram');
+  assert.equal(tool.type, 'function');
+  assert.equal(tool.async ?? false, false);
+  assert.equal(tool.function.name, 'save_test_lead');
+  assert.ok(tool.function.parameters.required.includes('consent'));
+  assert.equal(tool.server.url, root + sales);
+  assert.ok(headers['x-korlix-trial-tool']);
+  assert.notEqual(headers['x-korlix-trial-tool'], a.server.headers['x-korlix-trial-end']);
+  assert.equal(JSON.stringify(a).includes(f.secret), false);
+  assert.equal(JSON.stringify(a).includes(f.environment.KORLIX_TRIAL_CALLER), false);
+  assert.ok(a.serverMessages.includes('tool-calls'));
+  assert.equal(a.artifactPlan.recordingEnabled, false);
+  assert.equal(a.artifactPlan.transcriptPlan.enabled, false);
+  assert.equal(a.artifactPlan.loggingEnabled, false);
+  assert.deepEqual(f.rpcs.map(r => r.name), [reserve]);
+});
+
+test('a consented callback sends only the sanitized lead and current session to storage', async () => {
+  const { registerReceptionist } = await import('../receptionist/routes.mjs');
+  let generated = 0;
+  const { f, payload, submit, saves } = await salesCall(registerReceptionist, async () => { generated++; });
+  const body = payload();
+  body.message.artifact = { messages: ['unrelated conversation'] };
+  checkToolResponse(await submit(body), 'result');
+  assert.equal(saves().length, 1);
+  assert.deepEqual(saves()[0].params, {
+    p_business: f.environment.KORLIX_TRIAL_BUSINESS_ID,
+    p_session: f.environment.KORLIX_TRIAL_SESSION_ID,
+    p_version: f.rows.korlix_receptionist_settings.version,
+    p_request: { ...lead, phone: '+12025550147' }
+  });
+  assert.equal(f.settings.enabled, false);
+  assert.equal(generated, 0);
+  assert.deepEqual(f.writes, []);
+});
+
+test('sales cannot use the phone credential, the end-event credential, or a different call', async () => {
+  const { f, a, submit, payload, saves } = await salesCall();
+  for (const headers of [{}, f.headers, a.server.headers, { 'x-korlix-trial-tool': randomUUID() }]) {
+    assert.equal((await submit(payload(), headers)).statusCode, 403);
+  }
+  for (const field of ['id', 'phoneNumberId']) {
+    const body = payload();
+    body.message.call[field] = randomUUID();
+    assert.equal((await submit(body)).statusCode, 403);
+  }
+  assert.equal(saves().length, 0);
+  assert.deepEqual(f.writes, []);
+});
+
+test('sales requests are blocked both after hangup and at the duration limit', async () => {
+  for (const hangup of [true, false]) {
+    const { f, a, id, submit, saves } = await salesCall();
+    if (hangup) {
+      const end = { message: { type: 'status-update', status: 'ended', call: { id } } };
+      assert.equal((await f.send(events, a.server.headers, end)).statusCode, 200);
+    } else {
+      f.clock.ms += 120001;
+    }
+    assert.equal((await submit()).statusCode, 403);
+    assert.equal(saves().length, 0);
+  }
+});
+
+for (const [scenario, overrides] of [
+  ['missing consent', { consent: undefined }],
+  ['negative consent', { consent: 'No, do not save it' }],
+  ['boolean refusal', { consent: false }],
+  ['invalid callback number', { phone: '123' }]
+]) {
+  test('no sales request or notification for ' + scenario, async () => {
+    const { f, submit, payload, saves } = await salesCall();
+    const body = JSON.parse(JSON.stringify(payload(overrides)));
+    checkToolResponse(await submit(body), 'error');
+    assert.equal(saves().length, 0);
+    assert.deepEqual(f.writes, []);
+  });
+}
+
+test('redelivery of the same tool call cannot duplicate the lead or alert', async () => {
+  const { submit, saves } = await salesCall();
+  checkToolResponse(await submit(), 'result');
+  const second = await submit();
+  assert.equal(second.statusCode, 200);
+  assert.equal(second.body.results[0].toolCallId, 'call_123');
+  assert.equal(saves().length, 1);
+});
+
+test('a failed sales save returns a tool error without exposing the database message', async () => {
+  const { f, submit, saves } = await salesCall();
+  f.leadReply.data = null;
+  f.leadReply.error = { message: 'internal database detail' };
+  const res = await submit();
+  checkToolResponse(res, 'error');
+  assert.equal(saves().length, 1);
+  assert.equal(JSON.stringify(res.body).includes(f.leadReply.error.message), false);
+});
+
+test('an actual refusal vetoes a model-generated positive confirmation', async () => {
+  const {submit,payload,saves}=await salesCall();
+  const body=payload();
+  body.message.artifact={messages:[{role:'user',message:'No, do not save it.'}]};
+  checkToolResponse(await submit(body),'error');
+  assert.equal(saves().length,0);
+});
+
+test('alternate tool format supports a private inquiry without a callback', async () => {
+  const {submit,payload,saves}=await salesCall();
+  const body=payload({callback:false,consent:'Yes, save it.'});
+  const call=body.message.toolCallList[0];
+  call.function.arguments=JSON.stringify(call.function.arguments);
+  body.message.toolWithToolCallList=[{toolCall:call}];
+  delete body.message.toolCallList;
+  checkToolResponse(await submit(body),'result');
+  assert.equal(saves()[0].params.p_request.window,'');
+  assert.equal(saves()[0].params.p_request.callback,false);
+});
+
+test('a new contact cannot displace the first confirmed request', async () => {
+  const {submit,payload,saves}=await salesCall();
+  checkToolResponse(await submit(),'result');
+  checkToolResponse(await submit(payload({name:'New person'})),'error');
+  assert.equal(saves().length,1);
+});
+
+test('concurrent delivery, callbacks and repeated events still generate just one owner alert', async () => {
+  const {submit,saves}=await salesCall();
+  const replies=await Promise.all([submit(),submit(),submit()]);
+  for(const reply of replies) checkToolResponse(reply,'result');
+  assert.equal(saves().length,1);
 });
