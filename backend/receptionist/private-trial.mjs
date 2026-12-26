@@ -51,8 +51,9 @@ Approved business information: ${guidance}`;
     firstMessageMode:'assistant-speaks-first',maxDurationSeconds:duration,
     model:{provider:'openai',model:'gpt-4o-mini',temperature:0.2,maxTokens:150,
       messages:[{role:'system',content:instructions}]},
-    voice:{provider:'openai',voiceId:s.voice,model:'gpt-4o-mini-tts'},
-    transcriber:{provider:'openai',model:'gpt-4o-transcribe'},
+    // Use the managed trial voice without editing the owner's regular voice.
+    voice:{provider:'vapi',voiceId:'Savannah',version:2},
+    transcriber:{provider:'deepgram',model:'nova-3',language:'en'},
     server:{url:cfg.origin+prefix+'/events',headers:{'x-korlix-trial-end':c.endKey}},
     serverMessages:['status-update'],
     artifactPlan:{recordingEnabled:false,videoRecordingEnabled:false,loggingEnabled:false,

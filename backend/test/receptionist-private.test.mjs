@@ -184,11 +184,11 @@ function checkManagedAssistant(f, a) {
   assert.match(system.content, /no real messages or bookings are possible/i);
   assert.match(system.content, /no message was saved/i);
   for (const key of ['url', 'headers', 'tools', 'toolIds']) assert.equal(a.model[key], undefined);
-  assert.equal(a.voice.provider, 'openai');
-  assert.equal(a.voice.voiceId, 'coral');
-  assert.equal(a.voice.model, 'gpt-4o-mini-tts');
-  assert.equal(a.transcriber.provider, 'openai');
-  assert.equal(a.transcriber.model, 'gpt-4o-transcribe');
+  assert.equal(a.voice.provider, 'vapi');
+  assert.equal(a.voice.voiceId, 'Savannah');
+  assert.equal(a.voice.version, 2);
+  assert.equal(a.transcriber.provider, 'deepgram');
+  assert.equal(a.transcriber.model, 'nova-3');
   assert.equal(a.server.url, root + events);
   assert.ok(a.server.headers['x-korlix-trial-end']);
   assert.deepEqual(a.serverMessages, ['status-update']);
