@@ -1,3 +1,4 @@
+import {loadAiWorkforce} from './activity.mjs';
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   WorkforceError,
@@ -257,9 +258,15 @@ export function registerWorkforce(
   );
   app.get(
     base + "/:org",
-    wrap(async (req, res, u) =>
-      res.json(await snapshot(u, id(req.params.org), req.query)),
-    ),
+    wrap(async (req, res, u) => {
+      const org=id(req.params.org);
+      const data=await snapshot(u,org,req.query);
+      if (data.member?.role==='owner' && u.id===binding.ownerUid) {
+        const board=await loadAiWorkforce({database,org,actor:u.id,environment,now:now()});
+        if (board) data.ai_workforce=board;
+      }
+      return res.json(data);
+    }),
   );
   app.get(base + '/:org/voice/context',wrap(async(req,res,u)=>{
     const data=await snapshot(u,id(req.params.org));
