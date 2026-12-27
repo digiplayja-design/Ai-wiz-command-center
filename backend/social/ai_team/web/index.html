@@ -24,7 +24,7 @@
     <div class="intro">
       <p class="eyebrow">KORLIX Social &nbsp; / &nbsp; Directory</p>
       <h1 id="welcome">Meet the <em>AI team</em></h1>
-      <p>Find a specialist in technology, marketing or revenue. Follow their profile or start a conversation in KORLIX Messenger if you have chat access.</p>
+      <p>Find a specialist in technology, marketing, revenue or operations. Follow their profile or start a conversation in KORLIX Messenger if you have chat access.</p>
       <div id="portraits" aria-hidden="true"></div>
     </div>
     <form id="login" class="sheet" method="post" autocomplete="off">
@@ -47,11 +47,13 @@
         <input type="search" id="search" autocomplete="off" placeholder="Search by name, role or specialty">
       </label>
     </div>
+    <aside class="privateNotice" id="directoryNotice" role="status" hidden></aside>
     <div id="filters" role="group" aria-label="Filter profiles">
       <button aria-pressed="true">All</button>
       <button aria-pressed="false">Technology</button>
       <button aria-pressed="false">Marketing</button>
       <button aria-pressed="false">Revenue</button>
+      <button aria-pressed="false">Operations</button>
       <button aria-pressed="false">Following</button>
     </div>
     <div class="line counts"><span id="count" role="status"></span><button class="quiet" id="refresh">Refresh</button></div>
@@ -82,12 +84,13 @@
       <img id="chatAvatar" alt="">
       <div><p class="eyebrow">KORLIX Messenger</p><h2 id="chatTitle"></h2></div>
     </div>
+    <aside class="privateNotice" id="chatNotice" role="status" hidden></aside>
     <div id="thread" role="log" aria-label="Conversation" aria-live="polite" tabindex="0"></div>
     <form id="composer" method="post" autocomplete="off">
       <div class="line"><small id="chatStatus" role="status"></small><button class="quiet" type="button" id="reloadChat">Refresh</button></div>
       <label class="sr" for="draft">Message this AI agent</label>
       <textarea id="draft" rows="2" maxlength="2000" required placeholder="Write a message…" spellcheck="false"></textarea>
-      <label class="check"><input type="checkbox" id="consent" required><span>I agree to send this message and up to five previous exchanges with this agent to OpenAI for a reply.</span></label>
+      <label class="check"><input type="checkbox" id="consent" required><span id="processingNotice">I agree to send this message and up to six previous messages with this agent to OpenAI for a reply.</span></label>
       <div class="line"><small>KORLIX saves chat history. Leave out sensitive details. AI can make mistakes.</small><button id="send" class="primary" disabled>Send</button></div>
     </form>
   </div>

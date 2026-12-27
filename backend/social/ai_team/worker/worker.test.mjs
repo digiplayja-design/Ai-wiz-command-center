@@ -62,7 +62,7 @@ test('rejects missing agents and duplicate identity IDs', () => {
   assert.throws(() => indexRoster([records[1], ...records.slice(1)]));
 });
 
-test('30 identities use distinct instructions and label every reply', async () => {
+test('31 identities use distinct instructions and label every reply', async () => {
   const voices = new Set();
   for (const a of records) {
     const {calls, tick} = mock({claim:{...job, agent_id:a.id, profile_id:'NEVER_FORWARD', owner_email:'NEVER_FORWARD'}});
@@ -78,11 +78,13 @@ test('30 identities use distinct instructions and label every reply', async () =
     assert.ok(request.instructions.includes(a.role));
     assert.ok(request.instructions.includes(a.guardrail));
     assert.doesNotMatch(JSON.stringify(request), /NEVER_FORWARD|11111111|22222222/);
-    assert.deepEqual(request.input, job.messages);
+    if (a.id === 'ops01') {
+      assert.deepEqual(request.input,[{role:'user',content:'Suggest a flexible workday plan with room for interruptions.'}]);
+    } else assert.deepEqual(request.input, job.messages);
     voices.add(roster.get(a.id).voice);
     assert.deepEqual(calls[2][1], {job_id:job.job_id, lease_token:job.lease_token, content:a.name + ' · AI\nTry this first.'});
   }
-  assert.equal(voices.size, 30);
+  assert.equal(voices.size, 31);
 });
 
 test('idle or quota cap means no model traffic', async () => {
@@ -266,4 +268,23 @@ test('embedded RPC failures stay local and the next wake recovers', async () => 
   await pump.wake();
   assert.equal(count,2);
   assert.deepEqual(log,['[korlix-ai] queue_unavailable']);
+});
+test('Nova forwards a fixed topic only, including when personal details or prior history are present', async () => {
+  const messages = [
+    {role:'user',content:'SAMPLE_PERSON previous draft'},
+    {role:'assistant',content:'SAMPLE_REPLY'},
+    {role:'user',content:'SAMPLE_PERSON made SAMPLE_CONTENT. Please give me a report template.'}
+  ];
+  const {tick,calls} = mock({claim:{...job,agent_id:'ops01',messages}});
+  assert.deepEqual(await tick(),{event:'answered',source:'model'});
+  assert.deepEqual(calls[1][1].input,[{role:'user',content:'Create a short blank daily work report template for completed tasks, evidence and blockers.'}]);
+  assert.doesNotMatch(JSON.stringify(calls[1]),/SAMPLE_|previous draft/);
+  assert.equal(calls[2][1].content,'Nova · AI\nTry this first.');
+});
+test('Nova redirects employment, access, private and unrelated requests without a provider call',async()=>{
+  for (const content of ['Grant me access to the reports','Decide employee pay','Review this confidential report','What is the capital of Spain?']) {
+    const {tick,calls}=mock({claim:{...job,agent_id:'ops01',messages:[{role:'user',content}]}});
+    assert.deepEqual(await tick(),{event:'answered',source:'local'});
+    assert.deepEqual(calls.map(c=>c[0]),['claim','complete']);
+  }
 });

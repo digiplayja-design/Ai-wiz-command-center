@@ -48,25 +48,28 @@ try {
       values ($1,$2,'Fixture One','fixture_a'), ($3,$4,'Fixture Two','fixture_b')`,
       [ownerProfile,actor,guestProfile,guest]);
   await db.exec(await readFile(new URL('../../../supabase/migrations/20261227033115_korlix_ai_social_messenger.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../../supabase/migrations/20261227033527_korlix_ai_preflight.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../../supabase/migrations/20261227035530_korlix_ai_nova.sql',import.meta.url),'utf8'));
   await db.exec('set role service_role');
   assert.equal((await tick()).event,'idle');
   await db.exec('reset role');
   await rows(`update korlix_ai_private.settings set owner_profile_id=$1,visible=true,chat_enabled=true,
-    daily_claim_cap=33,daily_member_cap=32`, [ownerProfile]);
+    daily_claim_cap=34,daily_member_cap=32`, [ownerProfile]);
   await db.exec('set role service_role');
   const {profiles} = await social(actor, 'profiles');
-  assert.equal(profiles.length,30);
+  assert.equal(profiles.length,31);
   await assert.rejects(() => send(guest,'tech01','Unauthorised'));
   for (const profile of profiles) {
     const id = profile.agent_id;
     assert.equal(roster.get(id).name, profile.name);
-    const text = 'Synthetic question for ' + id;
+    const text = id === 'ops01' ? 'Please draft an offline checklist' : 'Synthetic question for ' + id;
     await send(actor,id,text);
     assert.equal((await tick()).event,'answered');
     const messages = await history(actor,id);
     assert.equal(messages.length,2);
     assert.equal(messages[1].content,profile.name + ' · AI\nSynthetic test reply.');
-    assert.deepEqual(seen.at(-1),[{role:'user',content:text}]);
+    assert.deepEqual(seen.at(-1),[{role:'user',content:id === 'ops01' ?
+      'Give a short checklist for working offline and syncing after an interruption.' : text}]);
   }
   await send(actor,'tech01','Owner follow up');
   assert.equal((await tick()).event,'answered');
@@ -81,8 +84,8 @@ try {
   await assert.rejects(() => history(guest,'tech01'));
   await assert.rejects(() => send(actor,'tech01','Exceeded shared limit'));
   assert.equal((await tick()).event,'idle');
-  assert.equal(seen.length,33);
-  console.log('PASS · 30 identities, isolated conversations, follow-up context, revocation and shared cap. No network traffic.');
+  assert.equal(seen.length,34);
+  console.log('PASS · 31 identities, isolated conversations, follow-up context, revocation and shared cap. No network traffic.');
 } finally {
   await db.close();
 }

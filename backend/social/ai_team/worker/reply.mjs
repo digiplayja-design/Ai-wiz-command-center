@@ -5,6 +5,7 @@ export const MODEL = 'gpt-6-luna';
 export const MAX_OUTPUT = 320;
 export const MAX_REQUEST_BYTES = 11000;
 const styles = {
+  ops01: 'Give a simple, flexible sequence of steps. Provide an offline option where useful. Use blank fields and no personal details.',
   tech01: 'Triage by customer impact. Give a simple next step and the right specialty.',
   tech02: 'Walk through one iPhone or iPad screen at a time.',
   tech03: 'Give Android-specific checks. Allow for differences between phone makers.',
@@ -38,20 +39,20 @@ const styles = {
 };
 
 export function indexRoster(records) {
-  if (!Array.isArray(records) || records.length !== 30) throw Error('bad_roster');
+  if (!Array.isArray(records) || records.length !== Object.keys(styles).length) throw Error('bad_roster');
   const agents = new Map();
   for (const {id, name, role, guardrail, bio} of records) {
     if (!Object.hasOwn(styles, id) || agents.has(id)
         || [name, role, guardrail, bio].some(s => typeof s !== 'string' || !s.trim() || s.length > 300)
         || !/^[\p{L} ’'-]{1,60}$/u.test(name)) throw Error('bad_identity');
-    agents.set(id, {name, role, guardrail, bio, voice: styles[id]});
+    agents.set(id, {id, name, role, guardrail, bio, voice: styles[id]});
   }
   return agents;
 }
 
 function instructions(a) {
   return [
-    'You are ' + a.name + ', the KORLIX AI ' + a.role + ', replying privately to one person in Messenger.',
+    'You are ' + a.name + ', the KORLIX ' + (a.role.startsWith('AI ') ? '' : 'AI ') + a.role + ', replying privately to one person in Messenger.',
     a.bio, a.voice, a.guardrail,
     'Be useful within your role. Match the user’s language. Use plain text under 110 words. Your name and AI label are added automatically.',
     'You can advise or draft only. You have no access to accounts, email, live systems, private records, other conversations or external tools.',
@@ -68,6 +69,24 @@ const restricted = /\b(?:payroll|payslips?|employee (?:pay|salary|wages)|approve
 const privateNote = 'Please send a short description without passwords, codes, contact information or private records. I can help using a made-up example.';
 const humanNote = 'Pay and personnel decisions belong with the authorized human reviewer. Please use the private review process and keep employee details out of this chat.';
 
+// Nova in Messenger is separate from private workforce systems. Only a fixed
+// topic selected locally can reach the provider. Never forward the text or
+// conversation history, even if someone pastes a report into this chat.
+const topics = [
+  [/\b(?:offline|outages?|electricity|internet|connectivity|power)\b/i, 'Give a short checklist for working offline and syncing after an interruption.'],
+  [/\b(?:evidence|proof|documentation|documenting)\b/i, 'Give a simple generic checklist for documenting a completed task without personal information.'],
+  [/\b(?:report|reports|reporting|template|summary|summaries|update|updates)\b/i, 'Create a short blank daily work report template for completed tasks, evidence and blockers.'],
+  [/\b(?:checklist|checklists|tasks?|prioriti[sz]e|priorities)\b/i, 'Suggest a simple checklist for prioritizing and completing daily tasks.'],
+  [/\b(?:hours?|track|tracking|time|log|logs)\b/i, 'Give a blank time log template for recording work periods, breaks and evidence.'],
+  [/\b(?:blocked|blocker|blockers|delay|delays|stuck)\b/i, 'Provide a short template for describing a blocker and asking for help.'],
+  [/\b(?:start|plan|planning|schedule|routine|flexible|organize|organise)\b/i, 'Suggest a flexible workday plan with room for interruptions.']
+];
+function novaTopic(text) {
+  if (sensitive.test(text) || restricted.test(text) ||
+      /\b(?:pay|paid|wages?|salary|fire|firing|promote|discipline|hire|evaluate|approve|reject|grant|revoke|permission|access|private|confidential|performance|personnel)\b/i.test(text)) return null;
+  return topics.find(([pattern]) => pattern.test(text))?.[1];
+}
+
 function clean(s) {
   return s.normalize('NFC').replace(/[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/gu, '').trim();
 }
@@ -75,6 +94,12 @@ export async function answer(agent, turns, {apiKey, fetchImpl, maxChars = 1400})
   const label = agent.name + ' · AI\n';
   const localReply = text => ({reply: label + text, source: 'local'});
   if (!Array.isArray(turns) || turns.at(-1)?.role !== 'user') throw Error('invalid_turn');
+  if (agent.id === 'ops01') {
+    if (typeof turns.at(-1).content !== 'string') throw Error('invalid_turn');
+    const topic = novaTopic(clean(turns.at(-1).content));
+    if (!topic) return localReply('I can offer general guidance on work plans, offline checklists, time logs and blank report templates. Use the private review channel for individual cases and approvals.');
+    turns = [{role:'user',content:topic}];
+  }
   const input = [];
   let bytes = 0;
   for (const {role, content} of turns.slice(-7).reverse()) {

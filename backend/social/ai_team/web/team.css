@@ -47,7 +47,7 @@ p[role=status]{font-size:.93rem;margin:.8rem 0}
 .error{color:var(--error)}
 #gate{min-height:calc(100svh - 78px);padding:3.5rem 0;display:grid;grid-template-columns:1.4fr 1fr;align-items:center;gap:8%;max-width:1120px;margin:auto}
 .intro>p:not(.eyebrow){max-width:31em;font-size:1.12rem;margin-top:1.15rem}
-#portraits{display:grid;grid-template-columns:repeat(3,1fr);gap:.85rem;margin-top:2.25rem}
+#portraits{display:grid;grid-template-columns:repeat(4,1fr);gap:.85rem;margin-top:2.25rem}
 #portraits img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:22px;border:1px solid #665081}
 #portraits img:nth-child(2){transform:translateY(1rem)}
 .sheet{padding:clamp(1.3rem,4vw,2.35rem)}
@@ -74,6 +74,7 @@ p[role=status]{font-size:.93rem;margin:.8rem 0}
 .card .team{color:var(--violet);font-weight:600;font-size:.79rem}
 .card .team[data-team=Marketing]{color:#94daff}
 .card .team[data-team=Revenue]{color:#87e4ca}
+.card .team[data-team=Operations]{color:#ffd19a}
 dialog{padding:0;margin:auto;width:min(92vw,810px);max-width:96vw;max-height:94vh;max-height:94dvh;overscroll-behavior:contain}
 dialog::backdrop{background:#050414c9;backdrop-filter:blur(7px)}
 .close{position:absolute;right:1rem;top:1rem;width:44px;height:44px;padding:0;border-radius:50%;font-size:1.6rem;font-weight:400;line-height:1;background:#141027ed;z-index:1}
@@ -151,3 +152,14 @@ dialog::backdrop{background:#050414c9;backdrop-filter:blur(7px)}
 }
 @media(max-width:350px){#grid{grid-template-columns:1fr}.line{flex-wrap:wrap}#lookup .line{flex-wrap:nowrap}}
 @media(prefers-reduced-motion:reduce){.card{transition:none}.card:hover{transform:none}}
+.privateNotice{background:#251e37;color:#f7f1ff;border:1px solid #694da0;padding:.8rem 1rem;border-radius:14px;line-height:1.45;font-size:.94rem;overflow-wrap:anywhere}
+.privateNotice strong{color:#d9bfff;margin-right:.45rem}
+.privateNotice a{color:#eddfff;font-weight:700;text-underline-offset:.19em}
+#directoryNotice{margin-top:1.2rem}
+#chatNotice{font-size:.86rem;padding:.65rem .8rem}
+@media(max-width:350px){
+  #composer .line{flex-wrap:nowrap;gap:.45rem}
+  #composer .check{margin:.42rem 0}
+  #chatNotice{font-size:.81rem;padding:.45rem .58rem}
+  #composer textarea{padding:.5rem .65rem}
+}

@@ -87,6 +87,33 @@ Widget _portrait(SocialMap agent, double size) {
   );
 }
 
+/// Private status returned alongside a response, never part of the chat list.
+Widget _workdesk(Object? raw) {
+  if (raw is! Map || raw['pending'] is! int || raw['url'] is! String) {
+    return const SizedBox.shrink();
+  }
+  final count = raw['pending'] as int;
+  final uri = Uri.tryParse(raw['url'] as String);
+  if (count < 1 || uri == null || uri.scheme != 'https' ||
+      uri.host.isEmpty || uri.userInfo.isNotEmpty || uri.hasQuery) {
+    return const SizedBox.shrink();
+  }
+  final amount = count == 1 ? '1 entry' : '$count entries';
+  return Card(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Nova · Private', style: TextStyle(fontWeight: FontWeight.w700)),
+          Text('Please add supporting details for $amount in Workdesk → Daily log.'),
+          SelectableText(uri.toString()),
+        ],
+      ),
+    ),
+  );
+}
+
 class _Directory extends StatefulWidget {
   const _Directory(this.client);
   final SocialClient client;
@@ -95,6 +122,7 @@ class _Directory extends StatefulWidget {
 }
 
 class _DirectoryState extends State<_Directory> {
+  Object? _notice;
   List<SocialMap> _agents = [];
   bool _busy = false, _owner = false, _chat = false;
   String _filter = 'All', _query = '';
@@ -121,11 +149,13 @@ class _DirectoryState extends State<_Directory> {
             .toList();
         _owner = data['is_owner'] == true;
         _chat = data['can_message'] == true;
+        _notice = _chat ? data['workdesk'] : null;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _agents = [];
+        _notice = null;
         _owner = _chat = false;
         _error = _problem(e);
       });
@@ -242,6 +272,7 @@ class _DirectoryState extends State<_Directory> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (_chat && _notice != null) _workdesk(_notice),
                     TextField(
                       decoration: const InputDecoration(
                         prefixIcon: Icon(Icons.search),
@@ -252,7 +283,7 @@ class _DirectoryState extends State<_Directory> {
                     const SizedBox(height: 8),
                     Wrap(spacing: 6, children: [
                       for (final label in const [
-                        'All', 'Technology', 'Marketing', 'Revenue', 'Following',
+                        'All', 'Technology', 'Marketing', 'Revenue', 'Operations', 'Following',
                       ])
                         ChoiceChip(
                           label: Text(label),
@@ -285,6 +316,7 @@ class _Chat extends StatefulWidget {
 
 class _ChatState extends State<_Chat> with WidgetsBindingObserver {
   final _text = TextEditingController();
+  Object? _notice;
   List<SocialMap> _messages = [];
   String? _error, _retryId, _retryText;
   bool _sending = false, _loading = false, _ready = false;
@@ -320,6 +352,7 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
     setState(() {
       _error = _problem(error);
       _ready = false;
+      _notice = null;
       if (error is SocialException && (error.status == 401 || error.status == 403)) {
         _messages = [];
         _text.clear();
@@ -351,6 +384,7 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _messages = socialItems(result['messages']);
+        _notice = _id == 'ops01' ? result['workdesk'] : null;
         _ready = true;
         _error = null;
       });
@@ -376,9 +410,12 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
     final ok = await _confirm(
       context,
       widget.client,
-      'Share this chat with OpenAI?',
-      'KORLIX stores your AI conversation. To generate a reply, KORLIX '
-          'can send this message and up to five previous exchanges with '
+      _id == 'ops01' ? 'Share a general topic with OpenAI?' : 'Share this chat with OpenAI?',
+      _id == 'ops01'
+          ? 'KORLIX stores this conversation. Nova shares a general topic with OpenAI. '
+              'The model does not receive your text or history. Leave out employee details.'
+          : 'KORLIX stores your AI conversation. To generate a reply, KORLIX '
+          'can send this message and up to six previous messages with '
           'this AI to OpenAI. Leave out sensitive information and passwords. '
           'AI replies can be wrong.',
       'Agree and send',
@@ -473,6 +510,11 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
           constraints: const BoxConstraints(maxWidth: 740),
           child: Column(children: [
             if (_loading && !_ready) const LinearProgressIndicator(),
+            if (_notice != null && _foreground)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .20),
+                child: SingleChildScrollView(child: _workdesk(_notice)),
+              ),
             Expanded(child: ListView.separated(
               reverse: true,
               padding: const EdgeInsets.all(12),

@@ -1,12 +1,13 @@
+import {installWorkdesk} from './workdesk.mjs';
 import {preflight} from './preflight.mjs';
 import {fileURLToPath} from 'node:url';
 import {buildPump} from './worker/embedded.mjs';
 
-const id = /^(?:tech|mkt|rev)(?:0[1-9]|10)$/;
+const id = /^(?:(?:tech|mkt|rev)(?:0[1-9]|10)|ops01)$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const base = '/social/ai-team';
 const fields = new Map(Object.entries({
-  profiles:[], history:['agent_id'], follow:['agent_id'], unfollow:['agent_id'],
+  profiles:[], workdesk_notice:[], history:['agent_id'], follow:['agent_id'], unfollow:['agent_id'],
   send:['agent_id','content','request_id','consent'], approvals:[], resolve:['handle'],
   grant:['profile_id'], revoke:['profile_id']
 }));
@@ -62,6 +63,7 @@ export function installTeam(app,{authenticate,database,env=process.env,logger=co
     res.set({'Cache-Control':'public, max-age=3600','X-Content-Type-Options':'nosniff'});
     return res.sendFile(fileURLToPath(new URL('avatars/'+file,import.meta.url)));
   });
+  const privateNotice=installWorkdesk(app,{database,env});
   app.post('/api/social/ai_team',async(req,res)=>{
     res.set('Cache-Control','private, no-store');
     const fail=(n,reason)=>res.status(n).json({error:reason});
@@ -70,6 +72,10 @@ export function installTeam(app,{authenticate,database,env=process.env,logger=co
       if(!user) return;
       if(!valid(req.body)) return fail(400,'Check your request and confirm AI processing before sending.');
       const {action,consent,...params}=req.body;
+      if(action==='workdesk_notice') {
+        const notice=worker.ready ? await privateNotice(user.id) : null;
+        return res.json(notice ? {workdesk:notice} : {});
+      }
       if(action==='send'&&!worker.ready) return fail(503,'AI replies are temporarily unavailable.');
       const {data,error}=await database.rpc('korlix_ai_social_v1',{p_action:action,p_actor:user.id,p_data:params});
       if(error?.code==='42501') return fail(403,'Access unavailable. Check your Social profile or messaging approval.');
@@ -83,6 +89,12 @@ export function installTeam(app,{authenticate,database,env=process.env,logger=co
           if (!id.test(p.agent_id) || p.is_ai!==true) throw Error('invalid_profile');
           return {...p,avatar_url:assets+base+'/avatars/'+p.agent_id+'.webp'};
         });
+      }
+      // The notice is never appended to messages or a public profile.
+      if(worker.ready && ((action==='profiles' && data.can_message && data.profiles.some(p=>p.agent_id==='ops01'))
+          || (action==='history' && params.agent_id==='ops01'))) {
+        const notice=await privateNotice(user.id);
+        if(notice) data.workdesk=notice;
       }
       if(action==='send') void worker.wake();
       return res.json(data);

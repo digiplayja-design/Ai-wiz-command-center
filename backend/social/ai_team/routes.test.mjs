@@ -51,3 +51,16 @@ test('Readiness uses one reserved, fixed prompt and no human messages.',async()=
  for(let i=0;i<2;i++) await preflight({database,env:{},logger:{},fetchImpl});
  assert.equal(requests,1);assert.deepEqual(ops,['reserve','ok','reserve']);
 });
+test('Only Nova joins Operations. No additional IDs or privileges.', async()=>{
+ const {act,calls,wake}=build();
+ const input={...msg,agent_id:'ops01'};
+ assert.equal((await act({...input,agent_id:'ops02'})).code,400);
+ assert.equal((await act({...input,action:'grant'})).code,400);
+ assert.equal((await act({...input,consent:false})).code,400);
+ assert.equal((await act(input)).code,200);
+ assert.equal(calls.length,1);assert.equal(calls[0][1].p_data.agent_id,'ops01');
+ assert.equal(wake.length,1);
+ const avatar=await act({filename:'ops01.webp'},'/social/ai-team/avatars/:filename');
+ assert.ok(avatar.file.endsWith('/avatars/ops01.webp'));
+ assert.equal((await act({filename:'ops02.webp'},'/social/ai-team/avatars/:filename')).code,404);
+});

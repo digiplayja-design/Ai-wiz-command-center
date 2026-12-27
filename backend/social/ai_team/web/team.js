@@ -17,11 +17,63 @@
   const stale = Symbol('stale');
   const avatar = id => './avatars/' + id + '.webp';
   const api = '/api/social/ai_team';
-  const departments = ['Technology', 'Marketing', 'Revenue'];
-  const isAgent = id => /^(tech|mkt|rev)(0[1-9]|10)$/.test(id);
+  const departments = ['Technology', 'Marketing', 'Revenue', 'Operations'];
+  const isAgent = id => /^(?:(?:tech|mkt|rev)(?:0[1-9]|10)|ops01)$/.test(id);
   const uuid = id => /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id);
   const closeChat = () => { clearTimeout(polling); chat = null; };
+  let followupTimer, followupEpoch=0, bound=false;
+  function resetFollowup() {
+    clearTimeout(followupTimer);
+    ++followupEpoch;
+    bound=false;
+    for (const id of ['directoryNotice','chatNotice']) {
+      $(id).hidden=true;
+      $(id).replaceChildren();
+    }
+  }
+  function showFollowup(notice) {
+    resetFollowup();
+    if (!canChat || !token || !Number.isSafeInteger(notice?.pending) || notice.pending<0) return;
+    bound=true;
+    followupTimer=setTimeout(refreshFollowup,45000);
+    if (!notice.pending || document.hidden) return;
+    let url;
+    try { url=new URL(notice.url); } catch { return; }
+    if (url.protocol!=='https:' || url.username || url.password || url.search) return;
+    for (const id of ['directoryNotice','chatNotice']) {
+      if (id==='chatNotice' && chat?.p?.agent_id!=='ops01') continue;
+      const link=el('a','Workdesk → Daily log');
+      link.href=url.href;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      const amount=notice.pending + (notice.pending===1 ? ' entry' : ' entries');
+      $(id).append(el('strong','Nova · Private'), 'Please add supporting details for '+amount+' in ', link, '.');
+      $(id).hidden=false;
+    }
+  }
+  async function refreshFollowup() {
+    if (!canChat || !token || !bound || document.hidden) return;
+    const epoch=++followupEpoch;
+    try {
+      const {workdesk}=await call('workdesk_notice');
+      if(epoch===followupEpoch) showFollowup(workdesk);
+    } catch(e) {
+      if(epoch!==followupEpoch) return;
+      resetFollowup();
+      if(e!==403 && token && canChat) {
+        bound=true;
+        followupTimer=setTimeout(refreshFollowup,45000);
+      }
+    }
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden && bound) {
+      resetFollowup();
+      bound=true;
+    } else if(!document.hidden) void refreshFollowup();
+  });
   function signOut(reason = '') {
+    resetFollowup();
     session.abort();
     session = new AbortController();
     token = '';
@@ -60,6 +112,7 @@
         signOut('Please sign in again.');
         throw stale;
       }
+      if (res.status===403 && url===api) resetFollowup();
       if (!res.ok) throw res.status;
       const data = await res.json();
       if (scope !== session) throw stale;
@@ -78,7 +131,7 @@
     if (e === 429 || e === 409) return 'A request is pending or a limit was reached. Try again later.';
     return fallback;
   }
-  for (const code of ['mkt01','tech01','rev01']) {
+  for (const code of ['mkt01','tech01','rev01','ops01']) {
     const img = el('img');
     img.src = avatar(code);
     img.alt = '';
@@ -125,6 +178,7 @@
         || a.agent_id.localeCompare(b.agent_id));
     canChat = result.can_message === true;
     owner = result.is_owner === true;
+    showFollowup(result.workdesk);
     $('manage').hidden = !owner;
     render();
   }
@@ -232,6 +286,11 @@
     if (!canChat || !selected) return;
     const p = selected;
     chat = {p,delay:2000};
+    const nova = p.agent_id === 'ops01';
+    $('processingNotice').textContent = nova
+      ? 'I agree to share a general topic with OpenAI. Nova keeps my text and chat history out of the model.'
+      : 'I agree to send this message and up to six previous messages with this agent to OpenAI for a reply.';
+    $('draft').placeholder = nova ? 'Ask for a checklist or blank template. Leave out personal details.' : 'Write a message…';
     $('chatAvatar').src = avatar(p.agent_id);
     $('chatTitle').textContent = p.name + ' · AI';
     $('composer').reset();
@@ -242,6 +301,8 @@
   $('chat').onclose = () => {
     if ($('chat').open) return;
     closeChat();
+    $('chatNotice').hidden=true;
+    $('chatNotice').replaceChildren();
     $('thread').replaceChildren();
     $('composer').reset();
   };
@@ -255,9 +316,10 @@
     syncComposer();
     if (!c.pending) status('chatStatus','Loading conversation…');
     try {
-      const {messages} = await call('history',{agent_id:c.p.agent_id});
+      const {messages,workdesk} = await call('history',{agent_id:c.p.agent_id});
       if (chat !== c) return;
       if (!Array.isArray(messages)) throw 500;
+      if(c.p.agent_id==='ops01') showFollowup(workdesk);
       const thread = $('thread');
       const end = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 60;
       const signature = messages.map(m => m.id + m.status).join(',');
