@@ -11,7 +11,7 @@ import { registerSocialAlbums } from './albums.mjs';
 import { createSocialPush } from './push.mjs';
 import { createSocialNativePush } from './native_push.mjs';
 import { registerSocialDiscover } from './discover.mjs';
-export function registerSocial(app, { database, requireUser, logger = console, env = process.env, pushSender, nativePushSender, newsResearch, autoStart = true } = {}) {
+export function registerSocial(app, { database, requireUser, reportSocialAiReply, logger = console, env = process.env, pushSender, nativePushSender, newsResearch, autoStart = true } = {}) {
   const callConfig = createSocialCallConfig({env,logger});
   logger.info?.('Social calling relay readiness', socialRelayReadiness(env));
   const actions = new Set(['bootstrap', 'members', 'member', 'wall', 'connections', 'messages', 'message', 'topics', 'topic', 'blocks', 'reports',
@@ -43,7 +43,7 @@ export function registerSocial(app, { database, requireUser, logger = console, e
     if (!database) { res.status(503).json({ error: 'KORLIX Social is temporarily unavailable.' }); return null; }
     return user;
   };
-  installTeam(app,{database,authenticate,env,logger,autoStart});
+  installTeam(app,{database,authenticate,reportSocialAiReply,env,logger,autoStart});
   registerSocialPhotos(app, { database, authenticate, logger });
   registerSocialAlbums(app, { database, authenticate, logger });
   registerDomino(app, { database, authenticate, env, logger });

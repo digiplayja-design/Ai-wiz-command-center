@@ -11129,6 +11129,31 @@ ${report.contentType === "image" ? `<h3>Reported image</h3>
   `;
 }
 
+// Social reports carry a single verified AI reply. Only the durable queue
+// needs the actor ID. Never forward a session, member email or chat history.
+async function reportSocialAiReply(actorId, agentId, reply) {
+  const report = prepareSupportReport({
+    user: {id: actorId},
+    req: {body: {
+      contentType: 'ai_output',
+      reason: 'AI reply safety review',
+      appArea: 'KORLIX Social AI Team',
+      contentId: agentId,
+      outputSummary: reply,
+    }},
+  });
+  await korlixReportDeliveryV2Persist(report, null);
+  // Once persisted, notification failures must not prompt duplicate reports.
+  try {
+    void automatedSupport.wake();
+    const notice = await korlixReportDeliveryV2SendEmail({...report, userId: ''}, null);
+    await markAiReportNotification(supabaseAdmin, report.id, notice.delivered);
+  } catch {
+    console.error('[KORLIX_SOCIAL_AI_REPORT_NOTIFICATION_ERROR]');
+  }
+  return report.id;
+}
+
 async function korlixReportDeliveryV2Persist(report, imageEvidence) {
   return persistAiReport(supabaseAdmin, report, imageEvidence);
 }
@@ -12888,7 +12913,7 @@ const bookkeepingStorage = supabaseUrl && supabaseServiceRoleKey ? createClient(
   auth: { autoRefreshToken: false, persistSession: false },
   global: { fetch: (url, init = {}) => fetch(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000) }) },
 }) : null;
-const socialCommunication = registerSocial(app, {database:upgradedFeatureDatabase,requireUser,
+const socialCommunication = registerSocial(app, {database:upgradedFeatureDatabase,requireUser,reportSocialAiReply,
   newsResearch:process.env.OPENAI_API_KEY ? () => researchDiscoverNews(new OpenAI({apiKey:process.env.OPENAI_API_KEY,maxRetries:0})) : null});
 process.once('SIGTERM',()=>socialCommunication.stop());
 process.once('SIGINT',()=>socialCommunication.stop());

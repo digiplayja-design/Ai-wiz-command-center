@@ -9,7 +9,7 @@ const base = '/social/ai-team';
 const fields = new Map(Object.entries({
   profiles:[], workdesk_notice:[], history:['agent_id'], follow:['agent_id'], unfollow:['agent_id'],
   send:['agent_id','content','request_id','consent'], approvals:[], resolve:['handle'],
-  grant:['profile_id'], revoke:['profile_id']
+  grant:['profile_id'], revoke:['profile_id'], report:['agent_id','reply_id','consent']
 }));
 function valid(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
@@ -38,7 +38,7 @@ function clientConfig(env) {
   } catch {}
   return null;
 }
-export function installTeam(app,{authenticate,database,env=process.env,logger=console,autoStart=true,pump}={}) {
+export function installTeam(app,{authenticate,database,reportSocialAiReply,env=process.env,logger=console,autoStart=true,pump}={}) {
   const worker=pump??buildPump({database,env,logger,autoStart});
   const config=clientConfig(env);
   if (worker.ready && autoStart && !pump) void preflight({database,env,logger});
@@ -77,12 +77,40 @@ export function installTeam(app,{authenticate,database,env=process.env,logger=co
         return res.json(notice ? {workdesk:notice} : {});
       }
       if(action==='send'&&!worker.ready) return fail(503,'AI replies are temporarily unavailable.');
-      const {data,error}=await database.rpc('korlix_ai_social_v1',{p_action:action,p_actor:user.id,p_data:params});
+      // Resolve a report exclusively from this viewer's currently authorized
+      // history. Never accept client-supplied content or a target member ID.
+      const reporting=action==='report';
+      const {data,error}=await database.rpc('korlix_ai_social_v1',{
+        p_action:reporting?'history':action,p_actor:user.id,
+        p_data:reporting?{agent_id:params.agent_id}:params
+      });
       if(error?.code==='42501') return fail(403,'Access unavailable. Check your Social profile or messaging approval.');
       if(error?.code==='22023') return fail(action==='resolve'?404:400,'Member or request unavailable.');
       if(error?.code==='P0001') return /limit/i.test(error.message||'') ?
         fail(429,'Reply limit reached. Please try later.') : fail(409,'A reply may already be pending. Refresh the chat.');
       if(error || !data) return fail(503,'KORLIX AI team is temporarily unavailable.');
+      if(reporting) {
+        if(typeof reportSocialAiReply!=='function'||!Array.isArray(data.messages))
+          return fail(503,'Reporting is temporarily unavailable.');
+        const matches=data.messages.filter(m=>m?.id===params.reply_id);
+        const reply=matches[0];
+        if(matches.length!==1||reply.role!=='assistant'||reply.status!=='done'||
+           typeof reply.content!=='string'||!reply.content.trim())
+          return fail(404,'This reply is unavailable. Refresh the conversation.');
+        try {
+          const reportId=await reportSocialAiReply(user.id,params.agent_id,reply.content);
+          if(typeof reportId!=='string'||!reportId.startsWith('korlix_report_')||!uuid.test(reportId.slice(14)))
+            return fail(503,'Reporting is temporarily unavailable.');
+          return res.json({ok:true,reportId});
+        } catch (err) {
+          if(err?.statusCode===429) {
+            if(Number.isInteger(err.retryAfter)&&err.retryAfter>0) res.set('Retry-After',String(err.retryAfter));
+            return fail(429,'Too many reports. Please try again later.');
+          }
+          if(err?.statusCode===413) return fail(413,'The reply is too large to report.');
+          return fail(503,'Reporting is temporarily unavailable.');
+        }
+      }
       if(action==='profiles') {
         data.can_message=Boolean(data.can_message && worker.ready);
         data.profiles=data.profiles.map(p=>{
