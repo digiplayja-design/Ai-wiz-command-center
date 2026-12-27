@@ -448,4 +448,69 @@ void main() {
     expect(find.textContaining('session expired'), findsOneWidget);
     await t.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('AI workforce stays in owner Overview and expires old polls', (t) async {
+    final now = DateTime.now().toUtc();
+    final data = sample();
+    data['ai_workforce'] = {
+      'as_of': now.toIso8601String(),
+      'agents': [
+        for (final state in ['available', 'queued', 'offline', 'working'])
+          {
+            'agent_id': state,
+            'name': 'Agent $state',
+            'department': 'Technology',
+            'role': 'Assistant',
+            'status': state,
+            'activity': state == 'working' ? 'Checking a build' : 'No active job',
+            'updated_at': null,
+          },
+      ],
+    };
+    var failed = false;
+    final c = client(data, handler: (r) async {
+      if (r.url.path.endsWith('/workspaces')) {
+        return http.Response(jsonEncode({
+          'can_create': true,
+          'workspaces': [{'id': org, 'name': 'KORLIX Studio'}],
+        }), 200);
+      }
+      if (failed) return http.Response('{"error":"Temporary failure"}', 503);
+      return http.Response(jsonEncode(data), 200);
+    });
+    t.view.physicalSize = const Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(MaterialApp(home: WorkforceScreen(client: c)));
+    await t.pumpAndSettle();
+    expect(find.text('1 of 4 working'), findsOneWidget);
+    expect(find.text('Checking a build'), findsOneWidget);
+    expect(find.text('Agent offline'), findsNothing);
+    final expand = find.text('Show all 4 agents');
+    await t.ensureVisible(expand);
+    await t.pumpAndSettle();
+    await t.tap(expand);
+    await t.pumpAndSettle();
+    expect(find.text('Agent offline'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    failed = true;
+    await t.pump(const Duration(seconds: 31));
+    await t.pumpAndSettle();
+    expect(find.text('Status unavailable'), findsOneWidget);
+    expect(find.text('Checking a build'), findsNothing);
+    failed = false;
+    data['ai_workforce']['as_of'] = now.subtract(const Duration(minutes: 5)).toIso8601String();
+    await t.pump(const Duration(seconds: 31));
+    await t.pumpAndSettle();
+    expect(find.text('Status unavailable'), findsOneWidget);
+    expect(find.text('1 of 4 working'), findsNothing);
+    data['ai_workforce']['as_of'] = DateTime.now().toUtc().toIso8601String();
+    data['member']['role'] = 'manager';
+    await t.pump(const Duration(seconds: 31));
+    await t.pumpAndSettle();
+    expect(find.text('AI workforce'), findsNothing);
+    expect(find.text('Your team, in rhythm.'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
 }

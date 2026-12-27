@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'workforce_client.dart';
 import 'workforce_forms.dart';
+import 'workforce_ai_panel.dart';
 import 'workforce_style.dart';
 import 'workforce_automations.dart';
 import 'workforce_workspace.dart';
@@ -1623,6 +1624,20 @@ class _WorkforceScreenState extends State<WorkforceScreen>
             : null,
       ),
       _metrics(),
+      if (_owner &&
+          _org == _data?['organization']?['id'] &&
+          _data?['ai_workforce'] is WfJson) ...[
+        const SizedBox(height: 24),
+        _card(
+          WorkforceAiPanel(
+            key: ValueKey(_org),
+            snapshot: _data!['ai_workforce'] as WfJson,
+            failed: _error != null || !_visible,
+            onRefresh: _loading || _busy ? null : () => _refresh(),
+          ),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        ),
+      ],
       const SizedBox(height: 24),
       LayoutBuilder(
         builder: (context, c) {
@@ -3019,7 +3034,9 @@ class _WorkforceScreenState extends State<WorkforceScreen>
     setState(() => _voiceBusy = true);
     _dialogs++;
     try {
-      final result = await widget.openVoice!(wfClone(_data!));
+      // Agent activity belongs only in the owner dashboard.
+      final snapshot = wfClone(_data!)..remove('ai_workforce');
+      final result = await widget.openVoice!(snapshot);
       if (!mounted ||
           _signedOut ||
           widget.client.sessionChanged ||
