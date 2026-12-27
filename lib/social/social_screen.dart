@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../theme/korlix_theme.dart';
 import '../theme/korlix_action_button.dart';
 import 'social_client.dart';
+import 'social_ai_team.dart';
 import 'social_alert_scope.dart';
 import 'social_notifications.dart';
 import 'social_design.dart';
@@ -1239,7 +1240,9 @@ class _SocialScreenState extends State<SocialScreen>
         if (_profile != null)
           PopupMenuButton<String>(
             tooltip: 'Social settings',
-            onSelected: (v) => v == 'refresh'
+            onSelected: (v) => v == 'ai-team'
+                ? openSocialAiTeam(context, client)
+                : v == 'refresh'
                 ? _load()
                 : v == 'appearance'
                 ? showSocialAppearancePicker(context)
@@ -1260,6 +1263,8 @@ class _SocialScreenState extends State<SocialScreen>
                 ? _albums(_profile!, owned: true)
                 : _manage(v),
             itemBuilder: (_) => [
+              if (!_denied && client.available)
+                const PopupMenuItem(value: 'ai-team', child: Text('AI Team')),
               const PopupMenuItem(
                 value: 'refresh',
                 child: Text('Refresh Social'),
@@ -1435,6 +1440,10 @@ class _SocialScreenState extends State<SocialScreen>
                       ),
                     ),
                 ] else ...[
+                  if (_tab == 0) _searchBox(),
+                  if (_tab == 0) const SizedBox(height: 10),
+                  if (client.available && (_tab == 4 || _tab == 1 || _tab == 0))
+                    SocialTeamEntry(client: client, search: _tab == 0 || _tab == 1 ? _search : null),
                   Builder(
                     builder: (context) {
                       final missed =
@@ -1569,7 +1578,7 @@ class _SocialScreenState extends State<SocialScreen>
                     ),
                     const SizedBox(height: 16),
                   ],
-                  _searchBox(),
+                  if (_tab != 0) _searchBox(),
                   const SizedBox(height: 18),
                   if (_tab == 0)
                     Wrap(
