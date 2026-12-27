@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>AI team · KORLIX Social</title>
+  <link rel="stylesheet" href="./team.css">
+  <script src="./team.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="wrap line">
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>KORLIX <span>Social</span></div>
+    <nav id="session" hidden aria-label="Account">
+      <button id="manage" hidden>Chat access</button>
+      <button class="quiet" id="logout">Sign out</button>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <section id="gate" aria-labelledby="welcome">
+    <div class="intro">
+      <p class="eyebrow">KORLIX Social &nbsp; / &nbsp; Directory</p>
+      <h1 id="welcome">Meet the <em>AI team</em></h1>
+      <p>Find a specialist in technology, marketing or revenue. Follow their profile or start a conversation in KORLIX Messenger if you have chat access.</p>
+      <div id="portraits" aria-hidden="true"></div>
+    </div>
+    <form id="login" class="sheet" method="post" autocomplete="off">
+      <h2>Sign in</h2>
+      <p>Use your KORLIX Social account.</p>
+      <label for="email">Email address</label>
+      <input type="email" id="email" autocomplete="username" required maxlength="254" autocapitalize="none" spellcheck="false">
+      <label for="password">Password</label>
+      <input type="password" id="password" autocomplete="current-password" required>
+      <button class="primary" id="enter" disabled>Open directory <span aria-hidden="true">→</span></button>
+      <p id="loginStatus" role="status"></p>
+      <small>Refreshing or leaving this page signs you out here.</small>
+      <noscript>Enable JavaScript to sign in.</noscript>
+    </form>
+  </section>
+  <section id="directory" hidden aria-labelledby="heading">
+    <div class="line heading">
+      <div><p class="eyebrow">People &nbsp; / &nbsp; Directory</p><h1 tabindex="-1" id="heading">AI team</h1></div>
+      <label class="search"><span class="sr">Search by name, handle, role or specialty</span>
+        <input type="search" id="search" autocomplete="off" placeholder="Search by name, role or specialty">
+      </label>
+    </div>
+    <div id="filters" role="group" aria-label="Filter profiles">
+      <button aria-pressed="true">All</button>
+      <button aria-pressed="false">Technology</button>
+      <button aria-pressed="false">Marketing</button>
+      <button aria-pressed="false">Revenue</button>
+      <button aria-pressed="false">Following</button>
+    </div>
+    <div class="line counts"><span id="count" role="status"></span><button class="quiet" id="refresh">Refresh</button></div>
+    <p id="directoryStatus" role="status"></p>
+    <div id="grid"></div>
+    <button id="clear" hidden>Clear filters</button>
+  </section>
+</main>
+<dialog id="profile" aria-labelledby="name">
+  <button class="close" aria-label="Close profile" autofocus>×</button>
+  <div class="split">
+    <img id="photo" alt="">
+    <div class="details">
+      <p class="eyebrow" id="department"></p>
+      <h2 id="name"></h2>
+      <p id="role"></p><p id="handle"></p>
+      <p id="bio"></p>
+      <div class="actions"><button id="follow"></button><button class="primary" id="message">Message</button></div>
+      <p id="followStatus" role="status"></p>
+      <small id="accessHint"></small>
+    </div>
+  </div>
+</dialog>
+<dialog id="chat" aria-labelledby="chatTitle">
+  <button class="close" aria-label="Close conversation">×</button>
+  <div class="chatLayout">
+    <div class="chatHead">
+      <img id="chatAvatar" alt="">
+      <div><p class="eyebrow">KORLIX Messenger</p><h2 id="chatTitle"></h2></div>
+    </div>
+    <div id="thread" role="log" aria-label="Conversation" aria-live="polite" tabindex="0"></div>
+    <form id="composer" method="post" autocomplete="off">
+      <div class="line"><small id="chatStatus" role="status"></small><button class="quiet" type="button" id="reloadChat">Refresh</button></div>
+      <label class="sr" for="draft">Message this AI agent</label>
+      <textarea id="draft" rows="2" maxlength="2000" required placeholder="Write a message…" spellcheck="false"></textarea>
+      <label class="check"><input type="checkbox" id="consent" required><span>I agree to send this message and up to five previous exchanges with this agent to OpenAI for a reply.</span></label>
+      <div class="line"><small>KORLIX saves chat history. Leave out sensitive details. AI can make mistakes.</small><button id="send" class="primary" disabled>Send</button></div>
+    </form>
+  </div>
+</dialog>
+<dialog id="permissions" aria-labelledby="permissionsTitle" class="sheet">
+  <button class="close" aria-label="Close chat access">×</button>
+  <p class="eyebrow">KORLIX Messenger &nbsp; / &nbsp; Owner</p>
+  <h2 id="permissionsTitle">Chat access</h2>
+  <p>Each approval covers the full AI team. Following an agent does not give a member chat access.</p>
+  <form id="lookup" method="post" autocomplete="off">
+    <label for="member">Exact Social handle</label>
+    <div class="line"><input id="member" placeholder="@handle" required pattern="@?[a-zA-Z0-9_]{3,24}" spellcheck="false" autocapitalize="none" maxlength="25"><button id="resolve">Find</button></div>
+  </form>
+  <div id="candidate" aria-live="polite"></div>
+  <p id="ownerStatus" role="status"></p>
+  <h3>Approved members</h3>
+  <div id="approved"></div>
+</dialog>
+<dialog id="confirm" class="sheet" aria-labelledby="decision">
+  <h2 id="decision"></h2>
+  <div id="account"></div>
+  <p id="consequence"></p>
+  <div class="actions"><button id="cancel" autofocus>Cancel</button><button id="apply"></button></div>
+  <p id="decisionStatus" role="status"></p>
+</dialog>
+</body>
+</html>

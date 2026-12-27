@@ -1,5 +1,6 @@
 // All social data access goes through a service-only, transactional RPC. Never
 // accept an actor ID, moderation role, or email address from a request body.
+import {installTeam} from './ai_team/routes.mjs';
 import {intake} from '../contacts_crm/desk.mjs';
 import {ContactError} from '../contacts_crm/core.mjs';
 import { registerSocialPhotos, socialPhotos } from './media.mjs';
@@ -42,6 +43,7 @@ export function registerSocial(app, { database, requireUser, logger = console, e
     if (!database) { res.status(503).json({ error: 'KORLIX Social is temporarily unavailable.' }); return null; }
     return user;
   };
+  installTeam(app,{database,authenticate,env,logger,autoStart});
   registerSocialPhotos(app, { database, authenticate, logger });
   registerSocialAlbums(app, { database, authenticate, logger });
   registerDomino(app, { database, authenticate, env, logger });
