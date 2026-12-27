@@ -697,6 +697,22 @@ function providerIdempotencyKey(messageId) {
   )}`;
 }
 
+// Only server configuration can authorize a visible copy. Drafts, message
+// metadata, templates and model output cannot select extra recipients.
+function novaCopyAddress(environment, message, to) {
+  const target = String(environment.KORLIX_NOVA_CC_FOR || "").trim().toLowerCase();
+  if (!target || target !== to) return null;
+  if (!korlixAgentEmailIsExistingNova({
+    environment, userId: message.user_id, agentId: message.agent_id,
+  })) return null;
+  const copy = String(environment.KORLIX_NOVA_CC_ADDRESS || "").trim().toLowerCase();
+  if (copy.length > 254 || copy === to ||
+      !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(copy)) {
+    fail("Check the server copy address before sending.", "agent_email_cc_invalid", 409);
+  }
+  return copy;
+}
+
 export function createKorlixAgentEmailResendProvider({
   environment = process.env,
   fetchImpl = globalThis.fetch,
@@ -745,6 +761,8 @@ export function createKorlixAgentEmailResendProvider({
         subject: line(message.subject, 200),
         text: marketingText(message),
       };
+      const copy = novaCopyAddress(environment, message, payload.to[0]);
+      if (copy) payload.cc = [copy];
       const html = marketingHtml(message);
       if (html) payload.html = html;
       if (replyTo) payload.reply_to = replyTo;
@@ -817,6 +835,7 @@ export function createKorlixAgentEmailResendProvider({
       return Object.freeze({
         provider: "resend",
         providerMessageId,
+        ...(copy ? { visibleCopy: true } : {}),
         idempotencyKey: providerIdempotencyKey(message.id),
       });
     },
@@ -1660,6 +1679,7 @@ export function createKorlixAgentEmailDeliveryService({
           ...objectValue(claim.metadata),
           lastSendSource: source,
           providerAcceptedAt: sentAt,
+          ...(result.visibleCopy === true ? { visibleCopy: true } : {}),
           providerIdempotencyKey: result.idempotencyKey,
           deliveryStatus: "accepted",
           lastFailureRetryable: false,
@@ -2791,6 +2811,12 @@ export function createKorlixAgentEmailDeliveryService({
         agentId: korlixAgentEmailAgentId(message.agent_id),
       });
       const metadata = objectValue(message.metadata);
+      // A delivery event addressed solely to the copy must not mark the
+      // primary recipient delivered, bounced or suppressed.
+      if (metadata.visibleCopy === true && Array.isArray(data.to) && data.to.length &&
+          !data.to.some(address => String(address).trim().toLowerCase() === message.to_email.toLowerCase())) {
+        return Object.freeze({ accepted: true, matched: false, replayed: false, eventType });
+      }
       const eventAtRaw = line(event.created_at ?? data.created_at, 100);
       const eventAt = Number.isFinite(Date.parse(eventAtRaw))
         ? new Date(eventAtRaw).toISOString()

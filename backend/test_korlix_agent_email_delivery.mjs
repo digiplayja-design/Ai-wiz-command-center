@@ -81,7 +81,19 @@ function memoryStore() {
     row?.user_id === userId && row?.agent_id === agentId;
 
   return {
-    client: { serviceRole: true },
+    client: {
+      serviceRole: true,
+      // Supply the real send path's CRM hold checks with an empty test desk.
+      from(table) {
+        assert.ok(["korlix_rici_desks", "korlix_crm_email_suppressions",
+          "korlix_agent_email_recipients", "korlix_contacts"].includes(table));
+        return {
+          data: [], select() { return this; }, eq() { return this; },
+          is() { return this; }, limit() { return this; },
+          maybeSingle() { return { data: null }; },
+        };
+      },
+    },
     state,
 
     async getSettings(userId, agentId) {
@@ -1758,6 +1770,80 @@ test("scheduled owner-approved delivery records its source and retains the exact
   assert.equal(store.state.messages.get(MESSAGE).metadata.lastSendSource,'owner_approved_funnel_schedule');
 });
 
+function copyFixture(overrides = {}) {
+  const env = environment({
+    KORLIX_NOVA_CC_FOR: "CUSTOMER@example.com",
+    KORLIX_NOVA_CC_ADDRESS: "Supervisor@example.com",
+    ...overrides,
+  });
+  const requests = [];
+  const provider = createKorlixAgentEmailResendProvider({
+    environment: env,
+    fetchImpl: async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return { ok: true, status: 200, async json() { return { id: "cc-fixture" }; } };
+    },
+  });
+  const f = fixture({ env, provider });
+  seedSettings(f.store, { operating_mode: "autopilot" });
+  seedRecipient(f.store);
+  return { ...f, requests };
+}
+
+test("approved mail copies only the server-selected address and keeps the primary recipient", async () => {
+  const { service, store, requests } = copyFixture();
+  const { nonce } = seedApprovedMessage(store, { metadata: { cc: "untrusted@example.com" } });
+  await service.sendApprovedDraft({ userId: OWNER, agentId: AGENT, messageId: MESSAGE,
+    body: { confirmed: true, confirmationNonce: nonce } });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].to, ["customer@example.com"]);
+  assert.deepEqual(requests[0].cc, ["supervisor@example.com"]);
+  assert.equal(requests[0].bcc, undefined);
+  assert.equal(requests[0].reply_to, "reply@korlixdeveloper.com");
+  assert.equal(store.state.messages.get(MESSAGE).metadata.visibleCopy, true);
+  const bounce = signWebhook({ type: "email.bounced", created_at: NOW,
+    data: { email_id: "cc-fixture", to: ["supervisor@example.com"] } });
+  await service.processResendWebhook({ rawBody: bounce.body, headers: bounce.headers });
+  assert.equal(store.state.recipients.get(RECIPIENT).active, true);
+  assert.equal(store.state.messages.get(MESSAGE).status, "sent");
+});
+
+test("autopilot includes the same visible copy once on the approved recipient", async () => {
+  const { service, requests } = copyFixture();
+  await service.createRule({ userId: OWNER, agentId: AGENT,
+    body: { confirmed: true, preapproved: true, confirmationNonce: "copy-approval-12345",
+      name: "Approved reminder", triggerKey: "demo.copy", recipientIds: [RECIPIENT],
+      subjectTemplate: "Notice", textTemplate: "Approved reminder", sendMode: "autopilot",
+      enabled: true, allowedDays: [4] } });
+  const request = { body: { triggerKey: "demo.copy", eventId: "cc-event-001", variables: {} } };
+  await service.runAutopilot(request);
+  await service.runAutopilot(request);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].cc, ["supervisor@example.com"]);
+});
+
+test("nonmatching addresses, agents and owners cannot trigger a copy", async () => {
+  const { provider, requests } = copyFixture();
+  for (const change of [{ to_email: "customer+tag@example.com" }, { to_email: "other@example.com" },
+    { user_id: OTHER }, { agent_id: "another_agent" }]) {
+    await provider.send({ message: { id: MESSAGE, user_id: OWNER, agent_id: AGENT,
+      subject: "Demo", to_email: "customer@example.com", text_body: "Demo",
+      cc: ["untrusted@example.com"], ...change } });
+  }
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every(p => !p.cc && !p.bcc));
+});
+
+test("invalid, missing or duplicate copy addresses stop the matching send", async () => {
+  for (const value of ["", "customer@example.com", "x@example.com,y@example.com", "a@example.com\r\nBcc: b@example.com"]) {
+    const { provider, requests } = copyFixture({ KORLIX_NOVA_CC_ADDRESS: value });
+    await expectCode(() => provider.send({ message: { id: MESSAGE, user_id: OWNER,
+      agent_id: AGENT, to_email: "customer@example.com", subject: "Demo", text_body: "Demo" } }),
+      "agent_email_cc_invalid");
+    assert.equal(requests.length, 0);
+  }
+});
+
 let passed = 0;
 for (const entry of tests) {
   await entry.callback();
@@ -1765,6 +1851,6 @@ for (const entry of tests) {
   console.log(`PASS ${passed}: ${entry.name}`);
 }
 
-assert.equal(passed, 44);
+assert.equal(passed, 48);
 console.log(`KORLIX_AGENT_EMAIL_DELIVERY_TEST_COUNT=${passed}`);
 console.log("KORLIX_AGENT_EMAIL_DELIVERY_TEST_PASS=true");

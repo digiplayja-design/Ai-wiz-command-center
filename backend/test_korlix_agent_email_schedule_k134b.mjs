@@ -63,7 +63,19 @@ function memoryStore() {
     row?.user_id === userId && row?.agent_id === agentId;
 
   return {
-    client: { serviceRole: true },
+    client: {
+      serviceRole: true,
+      // Supply the real send path's CRM hold checks with an empty test desk.
+      from(table) {
+        assert.ok(["korlix_rici_desks", "korlix_crm_email_suppressions",
+          "korlix_agent_email_recipients", "korlix_contacts"].includes(table));
+        return {
+          data: [], select() { return this; }, eq() { return this; },
+          is() { return this; }, limit() { return this; },
+          maybeSingle() { return { data: null }; },
+        };
+      },
+    },
     state,
 
     async getSettings(userId, agentId) {
