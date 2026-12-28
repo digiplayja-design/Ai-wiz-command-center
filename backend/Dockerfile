@@ -19,11 +19,20 @@ RUN node install-cli.mjs
 COPY temporal_pilot/ ./
 RUN node compile.mjs && node --check pilot.mjs && bin/temporal --version
 
+# Isolated dependencies for manual, owner-bound browser checks only.
+FROM base AS browser-build
+WORKDIR /app/owner_browser
+COPY owner_browser/package.json owner_browser/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY owner_browser/ ./
+RUN node --test bridge.test.mjs
+
 FROM base AS runtime
 ENV NODE_ENV=production
 COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
 COPY --from=temporal-build /opt/temporal_pilot /opt/temporal_pilot
 COPY --chown=node:node . .
+COPY --from=browser-build /app/owner_browser/node_modules ./owner_browser/node_modules
 RUN mkdir -p /app/logs && chown node:node /app /app/logs
 USER node
 RUN npm run k135z:verify-sdk && node --check server.js \

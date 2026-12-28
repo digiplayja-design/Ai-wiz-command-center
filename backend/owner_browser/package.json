@@ -1,0 +1,1 @@
+{"name":"korlix-owner-browser","private":true,"type":"module","version":"1.0.0","dependencies":{"@browserbasehq/sdk":"2.31.0","@browserbasehq/stagehand":"3.7.5","zod":"4.6.6"}}
