@@ -1,4 +1,5 @@
-// Web-only private review and practice. This module cannot invoke AI or external tools.
+// Owner-only review and practice. The manual integration check reads metadata only.
+import {checkComposio} from './composio.mjs';
 import {createHash} from 'node:crypto';
 import {move,settle,RuleError} from './core.mjs';
 import {simulate} from './practice.mjs';
@@ -44,6 +45,13 @@ export function registerCommandCenter(app,{requireUser,database}={}){
   };
   const show=(res,state)=>res.json({state,cap:0,now:Date.now()});
   app.get(endpoint+'/access',ownerRoute((_req,res)=>res.json({enabled:true})));
+  app.get(endpoint+'/integrations/composio',ownerRoute(async(req,res)=>{
+    // The request cannot supply a destination, tool, credentials or mailbox.
+    if(Object.keys(req.query||{}).length || req.headers['transfer-encoding'] ||
+       Number(req.headers['content-length']||0)!==0)
+      return res.status(400).json({error:'No inputs accepted.'});
+    return res.json(await checkComposio());
+  }));
   app.get(endpoint+'/ui',ownerRoute(async(_req,res,id)=>{
     const {data,error}=await database.from('korlix_command_install_v4').select('ui_html')
       .eq('owner_id',id).eq('enabled',true).single();
