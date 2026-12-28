@@ -1,0 +1,12 @@
+{
+  "name": "korlix-owner-work",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "openai": "7.82.1"
+  }
+}
