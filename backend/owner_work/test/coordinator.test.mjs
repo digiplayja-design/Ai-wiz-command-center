@@ -89,6 +89,7 @@ function machine(opts={}){
    receipts.push({role,followUpDecision,changeDecision});
    if(opts.unchecked===role)delete draft.recall.threadChecked;
   }
+  if(opts.noCounts?.includes(role))return {...draft,inputTokens:null,outputTokens:null,consumedCents:null};
   return {...draft,inputTokens:role===opts.unknown?null:120,outputTokens:20,consumedCents:null};
  };
  const workflow=async({roles,dispatch})=>{
@@ -96,18 +97,20 @@ function machine(opts={}){
    const {runPrivateReview}=await import('../../phase8/backend/temporal_pilot/pilot.mjs');
    return runPrivateReview({roles,dispatch});
   }
+  let stop=false;
   for(const [index,role] of roles.entries()){
    const row=await dispatch({index,role});if(!index)assert.deepEqual(row.route,roles.slice(1));
+   stop ||= row.stop;
    if(opts.duplicate&&!index)await dispatch({index,role});
   }
-  return {state:opts.unknown&&!db.usageReview?'held':'review',completed:5,maximumAttempts:1,workers:2,resumes:1,replayVerified:!opts.bad};
+  return {state:stop?'held':'review',completed:5,maximumAttempts:1,workers:2,resumes:1,replayVerified:!opts.bad};
  };
  return {db,log,run:()=>coordinate({job:structuredClone(db),gate,recall,tools,provider,workflow}),end:()=>({held,receipt}),
   simulateClaim:()=>{held=undefined;db.lease=randomUUID()}};
 }
-async function usageHold(){
+async function usageHold(extra={}){
  // Model a durable fixture with no fourth reservation or attempt.
- const resumed=machine({thread:true,mail:true,unknown:'sales'});
+ const resumed=machine({thread:true,mail:true,unknown:'sales',...extra});
  assert.equal(await resumed.run(),'handoff');assert.equal(await resumed.run(),'held');
  const prior=resumed.db.results[2];
  prior.usage.output=null;
@@ -115,6 +118,39 @@ async function usageHold(){
  resumed.simulateClaim();
  return resumed;
 }
+async function finalHold(extra={}){
+ const m=await usageHold({noCounts:['operations'],...extra});
+ assert.equal(await m.run(),'held');
+ assert.equal(m.db.reserved,16);
+ assert.equal(m.log.at(-1),'operations');
+ m.db.operationsReview={job:m.db.id,role:'operations',attempt:m.db.results[3].attemptId,
+   reservedCents:4,novaIfMissing:true};
+ m.simulateClaim();return m;
+}
+for(const unknown of [true,false])test('final review runs once with missing final counts '+unknown,async()=>{
+ const m=await finalHold({noCounts:unknown?['operations','nova']:['operations']});
+ const prefix=structuredClone(m.db.results);
+ assert.equal(await m.run(),'review');
+ assert.deepEqual(m.db.results.slice(0,4),prefix);
+ assert.equal(m.db.results[4].flagged,unknown);
+ assert.deepEqual(m.log,['research','browser','computer',...ids]);
+ assert.equal(m.db.reserved,20);
+});
+test('a changed or partial review cannot start the last provider call',async()=>{
+ for(const edit of [db=>delete db.operationsReview,db=>delete db.usageReview,
+  db=>db.operationsReview.attempt=randomUUID(),db=>db.operationsReview.job=randomUUID(),
+  db=>db.operationsReview.novaIfMissing=false,db=>db.operationsReview.reservedCents=3,
+  db=>db.results[3].usage.input=45,db=>db.results[3].usage.consumed=5,db=>db.results[3].matched=false]){
+   const m=await finalHold();edit(m.db);assert.equal(await m.run(),'held');
+   assert.equal(m.log.at(-1),'operations');assert.equal(m.db.reserved,16);
+ }
+});
+test('a partial usage report still stops the final review',async()=>{
+ const m=await finalHold({unknown:'nova',noCounts:['operations','sales']});
+ assert.equal(await m.run(),'held');
+ assert.equal(m.end().receipt.state,'held');
+ assert.equal(m.db.reserved,20);
+});
 test('verified usage continuation replays without repeating an earlier paid action',async()=>{
  const m=await usageHold();
  const before=structuredClone(m.db.results[2]);
