@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../bookkeeping/bookkeeping_file_save.dart';
 import 'agent_studio_client.dart';
+import 'command_center_stub.dart'
+    if (dart.library.js_interop) 'command_center_web.dart';
 import 'agent_studio_design.dart';
 import 'korlix_live_convo_agent.dart';
 
@@ -395,6 +397,12 @@ class _AgentStudioWorkflowsState extends State<AgentStudioWorkflows> {
                 icon: const Icon(Icons.add_rounded),
                 label: const Text('New workflow'),
               ),
+              if (!_locked &&
+                  const bool.fromEnvironment('KORLIX_AGENT_COMMAND', defaultValue: true))
+                CommandCenterButton(
+                  key: ObjectKey(widget.client),
+                  client: widget.client,
+                ),
               const SizedBox(height: 10),
               Text(
                 'Each run uses 1 generation credit. Workflows produce written results; connected actions remain in their own tools.',
