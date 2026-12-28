@@ -36,6 +36,16 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
       same(job.plan,{intent:'website_quote',roles:ids,priority,cached,...(thread?{thread}:{})}));
   }
   const results=structuredClone(job.results);
+  // A server-only continuation must pin exactly one completed, audited attempt.
+  // Preserve the usage hold on its stored result. Never synthesize token counts.
+  const accepted=job.usageReview!==undefined;
+  if(accepted){
+    const previous=results[2];
+    must(thread&&job.handoffs===1&&step>=5&&step<=7&&previous?.role==='sales'&&
+      previous.flagged===true&&previous.dispatchStop===true&&
+      same(previous.usage,{input:null,output:null,consumed:null})&&
+      same(job.usageReview,{job:job.id,attempt:previous.attemptId,role:'sales',reservedCents:price}));
+  }
   const check=async()=>must(await gate('check')===step);
   let attempt=null;
   const reserve=async()=>{
@@ -115,7 +125,7 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
   const validStep=(s,i)=>{
     must(s?.role===ids[i]&&s.matched===true&&uuid(s.attemptId)&&s.attempts===1&&!s.approvedAt&&
       s.question.endsWith(threadQuestion)===Boolean(thread)&&
-      s.flagged===s.dispatchStop&&(!s.flagged||i===4)&&s.flagged===!passedUsage(s.usage)&&
+      s.flagged===s.dispatchStop&&(!s.flagged||i===4||(i===2&&accepted))&&s.flagged===!passedUsage(s.usage)&&
       same(byParagraph(s.text),byParagraph(lead.memory.body)));
     if(i===0)must(validRoute(s.route));
   };
@@ -169,6 +179,7 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
     if(!results[index])await run(index);
     const row=results[index];
     validStep(row,index);
+    if(accepted&&index===2)return {role,stop:false,flagged:false};
     return {role,stop:row.dispatchStop,flagged:row.flagged,...(index?{}:{route:row.route})};
   }});
   stage='receipt';

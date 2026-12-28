@@ -100,10 +100,36 @@ function machine(opts={}){
    const row=await dispatch({index,role});if(!index)assert.deepEqual(row.route,roles.slice(1));
    if(opts.duplicate&&!index)await dispatch({index,role});
   }
-  return {state:opts.unknown?'held':'review',completed:5,maximumAttempts:1,workers:2,resumes:1,replayVerified:!opts.bad};
+  return {state:opts.unknown&&!db.usageReview?'held':'review',completed:5,maximumAttempts:1,workers:2,resumes:1,replayVerified:!opts.bad};
  };
- return {db,log,run:()=>coordinate({job:structuredClone(db),gate,recall,tools,provider,workflow}),end:()=>({held,receipt})};
+ return {db,log,run:()=>coordinate({job:structuredClone(db),gate,recall,tools,provider,workflow}),end:()=>({held,receipt}),
+  simulateClaim:()=>{held=undefined;db.lease=randomUUID()}};
 }
+async function usageHold(){
+ // Model a durable fixture with no fourth reservation or attempt.
+ const resumed=machine({thread:true,mail:true,unknown:'sales'});
+ assert.equal(await resumed.run(),'handoff');assert.equal(await resumed.run(),'held');
+ const prior=resumed.db.results[2];
+ prior.usage.output=null;
+ resumed.db.usageReview={job:resumed.db.id,role:'sales',attempt:prior.attemptId,reservedCents:4};
+ resumed.simulateClaim();
+ return resumed;
+}
+test('verified usage continuation replays without repeating an earlier paid action',async()=>{
+ const m=await usageHold();
+ const before=structuredClone(m.db.results[2]);
+ assert.equal(await m.run(),'review');
+ assert.deepEqual(m.log,['research','browser','computer',...ids]);
+ assert.deepEqual(m.db.results[2],before);
+ assert.equal(m.db.reserved,20);
+});
+test('reject unauthorized or mismatched usage reviews',async()=>{
+ for(const edit of [db=>delete db.usageReview,db=>db.usageReview.job=randomUUID(),db=>db.usageReview.attempt=randomUUID(),
+   db=>db.usageReview.reservedCents=3,db=>db.results[2].usage.consumed=7,db=>db.results[2].matched=false]){
+    const m=await usageHold();edit(m.db);
+    assert.equal(await m.run(),'held');assert.equal(m.db.reserved,12);
+ }
+});
 test('durable review resumes with the Rici receipt and never bills twice',async()=>{
  const m=machine();
  assert.equal(await m.run(),'handoff');
