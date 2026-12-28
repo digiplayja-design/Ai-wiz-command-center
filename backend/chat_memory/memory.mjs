@@ -1,5 +1,4 @@
-// Only explicit, user-authored notes become long-term main-chat memory.
-// No agent memories, Social messages, file contents, or generation history are mined.
+// Explicit notes remain separate from the optional operator-only chat history links.
 import { randomUUID } from 'node:crypto';
 
 export const MEMORY_LIMIT = 100;
@@ -29,7 +28,7 @@ export function rememberText(command) {
   return validateMemory(match[1]);
 }
 
-export async function memoryAction(database, user, action, data = {}) {
+export async function memoryAction(database, user, action, data = {}, ownerMemory) {
   if (!user?.id || user.is_anonymous) throw fault('Sign in to use long-term memory.', 401);
   if (!database) throw fault('Memory is temporarily unavailable. Try again.', 503);
   if (!actions.has(action)) throw fault('Memory action not found.', 404);
@@ -37,9 +36,11 @@ export async function memoryAction(database, user, action, data = {}) {
     data = { ...data, body: validateMemory(data.body) };
     if (!categories.has(data.category ?? 'general')) throw fault('Choose a memory category.');
   }
-  const { data: result, error } = await database.rpc('korlix_main_chat_memory_v1', {
-    p_actor: user.id, p_action: action, p_data: data,
-  });
+  const { data: result, error } = action === 'clear' && ownerMemory?.owns(user)
+    ? await database.rpc('korlix_owner_clear_v2',{p_actor:user.id,p_data:data})
+    : await database.rpc('korlix_main_chat_memory_v1', {
+      p_actor: user.id, p_action: action, p_data: data,
+    });
   if (error) {
     const status = { P0001: 400, P0002: 404, '42501': 403, '23505': 409, '40001': 409, '54000': 429, '22P02': 400, '23514': 400 }[error.code];
     if (status) throw fault(error.message, status);
@@ -79,7 +80,7 @@ export async function prepareChatMemory({ database, user, body }) {
   return { prompt: memoryPrompt(state), reply: null, count: state.enabled ? state.items.length : 0, enabled: state.enabled };
 }
 
-export function registerChatMemory(app, { database, requireUser }) {
+export function registerChatMemory(app, { database, requireUser, ownerMemory }) {
   const route = async (req, res) => {
     res.set('Cache-Control', 'no-store');
     let user;
@@ -89,7 +90,7 @@ export function registerChatMemory(app, { database, requireUser }) {
       if ((req.method === 'GET') !== (action === 'list')) throw fault('Memory action not found.', 404);
       const data = req.method === 'GET' ? {} : req.body;
       if (!data || typeof data !== 'object' || Array.isArray(data) || Buffer.byteLength(JSON.stringify(data)) > 5000) throw fault('Check your memory fields and try again.');
-      res.json(await memoryAction(database, user, action, data));
+      res.json(await memoryAction(database, user, action, data, ownerMemory));
     } catch (error) { res.status(error.statusCode || 503).json({ error: error.statusCode ? error.message : 'Memory is temporarily unavailable.' }); }
   };
   app.get('/api/chat-memory/:action', route);

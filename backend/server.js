@@ -49,6 +49,7 @@ import {PACKAGE as KORLIX_PLAY_PACKAGE} from './google_play/core.mjs';
 import {registerReceiptBilling, RECEIPT_PACKAGE} from './receipt_wiz/billing.mjs';
 import {billingStore as createWebBillingStore} from './web_billing/core.mjs';
 import { registerChatMemory, prepareChatMemory } from './chat_memory/memory.mjs';
+import { openOwnerMemory } from './chat_memory/owner.mjs';
 import { resumeTextPolicy } from './resume_studio/policy.mjs';
 import { isEshaConsultation, eshaConsultationInstructions, eshaConsultationInput } from './esha/policy.mjs';
 import { registerEmailEnhancer, enhanceEmail } from './email_enhancer/enhancer.mjs';
@@ -365,6 +366,7 @@ const supabaseAdmin =
       })
     : null;
 
+const ownerMemory = openOwnerMemory(supabaseAdmin);
 registerAutoEmailMailboxRoutes(app,{requireUser,database:supabaseAdmin});
 const automatedSupport = createAutomatedSupportRuntime({app,requireUser,database:supabaseAdmin});
 const brainBilling = createBrainBilling({database:supabaseAdmin,requireUser});
@@ -4639,10 +4641,12 @@ app.post("/api/generate", async (req, res) => {
     const textPolicy = eshaConsultation || copyBoxRewrite
       ? { liveSearchNeeded: false, fileRequested: false }
       : resumeTextPolicy(req.body);
-    const liveSearchNeeded = textPolicy?.liveSearchNeeded ??
-      (needsOfficialSourceSearch(command, selectedHistory) || shouldUseLiveSearch(command));
+    const official = !textPolicy && needsOfficialSourceSearch(command, selectedHistory);
+    let liveSearchNeeded = textPolicy?.liveSearchNeeded ??
+      (official || shouldUseLiveSearch(command));
     const fileRequested = textPolicy?.fileRequested ?? wantsFile(command);
-    const creditsNeeded = calculateCredits({
+    let ownerContext = null;
+    let creditsNeeded = calculateCredits({
       liveSearchNeeded,
       fileRequested,
     });
@@ -4663,6 +4667,14 @@ app.post("/api/generate", async (req, res) => {
         mainMemory = await prepareChatMemory({database: supabaseAdmin, user, body: req.body});
       }
       if (mainMemory.reply) return res.json({content: mainMemory.reply, title: 'Long-term memory', memorySaved: mainMemory.saved, creditsUsed: 0});
+      if (mainMemory.enabled === true && !eshaConsultation && !copyBoxRewrite && !textPolicy) {
+        ownerContext = await ownerMemory.context({user, command, enabled:true,
+          liveSearchNeeded, fileRequested, official, body:req.body});
+        if (ownerContext?.matched && liveSearchNeeded) {
+          liveSearchNeeded = false;
+          creditsNeeded = calculateCredits({liveSearchNeeded, fileRequested});
+        }
+      }
 
       if (user) {
         profile = await getOrCreateProfile(user);
@@ -4739,7 +4751,7 @@ ${language.name}
 Language rule:
 ${language.instruction}
 
-${mainMemory.prompt}${memoryBlock}The user wrote:
+${mainMemory.prompt}${ownerContext?.prompt || ''}${memoryBlock}The user wrote:
 "${command}"
 
 User tier:
@@ -4856,6 +4868,9 @@ Important: Live search was attempted but failed. Clearly say that current inform
         fileRequested,
         creditsNeeded,
       });
+      if (ownerContext && !liveSearchNeeded && !searched && !fallbackUsed) {
+        await ownerMemory.remember({user, role:ownerContext.role, historyItem, enabled:mainMemory.enabled});
+      }
     }
 
     res.json({
@@ -12924,7 +12939,7 @@ const appPortals = registerAppPortals(app, {
 });
 process.once('SIGTERM',()=>appPortals.stop());
 process.once('SIGINT',()=>appPortals.stop());
-registerChatMemory(app, {database:supabaseAdmin,requireUser});
+registerChatMemory(app, {database:supabaseAdmin,requireUser,ownerMemory});
 registerEmailEnhancer(app, {requireUser,
   access: async user => {
     if (!process.env.OPENAI_API_KEY) return {allowed:false,status:503,reason:'Email Enhancer is temporarily unavailable.'};
@@ -13389,6 +13404,7 @@ app.use(publicApiErrorHandler);
 
 const k135zHttpServer = app.listen(port, () => {
   console.log(`Korlix AI backend running on port ${port}`);
+  void ownerMemory.boot();
   const receiptBackupRuntime = startReceiptBackupRuntime({database: upgradedFeatureDatabase});
   const applicationBackupRuntime = startApplicationBackupRuntime();
   k135zHttpServer.once('close', () => applicationBackupRuntime.stop());
