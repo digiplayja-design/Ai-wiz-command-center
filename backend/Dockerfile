@@ -8,9 +8,21 @@ FROM base AS dependencies
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --install-strategy=nested --no-audit --no-fund
 
+# Isolate SDK dependencies from the web process. No server starts at app boot.
+FROM base AS temporal-build
+WORKDIR /opt/temporal_pilot
+COPY temporal_pilot/package.json temporal_pilot/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+    && find node_modules/@temporalio/core-bridge/releases -mindepth 1 -maxdepth 1 -type d ! -name x86_64-unknown-linux-gnu -exec rm -rf -- {} +
+COPY temporal_pilot/install-cli.mjs temporal_pilot/service.mjs ./
+RUN node install-cli.mjs
+COPY temporal_pilot/ ./
+RUN node compile.mjs && node --check pilot.mjs && bin/temporal --version
+
 FROM base AS runtime
 ENV NODE_ENV=production
 COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
+COPY --from=temporal-build /opt/temporal_pilot /opt/temporal_pilot
 COPY --chown=node:node . .
 RUN mkdir -p /app/logs && chown node:node /app /app/logs
 USER node
