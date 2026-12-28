@@ -1,3 +1,4 @@
+import {withOwnerStop} from './owner-stop.mjs';
 import {connect} from './access.mjs';
 import {coordinate} from './coordinator.mjs';
 import {createProvider} from './provider.mjs';
@@ -35,7 +36,7 @@ async function main(){
    const provider=(completed,usagePolicy)=>{
      const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,baseURL:'https://api.openai.com/v1',
       logLevel:'off',maxRetries:0,fetchOptions:{redirect:'error'}});
-     return createProvider({client,record,completed,usagePolicy,jobId:job.id});
+     return withOwnerStop(createProvider({client,record,completed,usagePolicy,jobId:job.id}),gate);
    };
    return await coordinate({job,gate,recall,tools,provider,workflow:runPrivateReview});
  }catch{
