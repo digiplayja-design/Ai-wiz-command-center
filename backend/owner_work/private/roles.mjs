@@ -130,9 +130,16 @@ export function render(role,answer,memory,observation,prior){
   const invalid=['business','currency',...paragraphs].find(k=>typeof answer[k]!=='string'||answer[k].length>1000);
   if(invalid)return hold(invalid);
   const {business,currency,setupCents,fields,facts}=quote;
+  const repairs=[];
   const mismatch=paragraphs.find(key=>{
     const normalize=str=>clean(key==='status'?str.replace(/^\s*status\s*:\s*/i,''):str);
-    return normalize(answer[key])!==normalize(fields[key]);
+    // Reconstruct presentation from the authenticated source. Allow one
+    // doubled function word per field, never numbers, negations or facts.
+    if(/\$\s*-|[-\u2212]\s*\$?\d/.test(answer[key]))return true;
+    const revised=answer[key].replace(/\b(the|and|with|a|an|of|to|for)\s+\1\b/i,'$1');
+    if(normalize(revised)!==normalize(fields[key]))return true;
+    if(answer[key]!==fields[key])repairs.push(key);
+    return false;
   });
   if(mismatch)return hold(mismatch);
   if(answer.business.trim().toLowerCase()!==business.toLowerCase())return hold('business');
@@ -145,5 +152,5 @@ export function render(role,answer,memory,observation,prior){
     exclusions:quote.excluded,
     reference:answer.reference,observationsMatch:true,...(role==='nova'?{draftsMatch:true}:{})
   };
-  return {text:draft(role,fields),flagged:false,recall,...(role==='rici'?{route:[...answer.route]}:{})};
+  return {text:draft(role,fields),flagged:false,recall,...(repairs.length?{repairs}:{}),...(role==='rici'?{route:[...answer.route]}:{})};
 }

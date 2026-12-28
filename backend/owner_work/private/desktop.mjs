@@ -1,5 +1,5 @@
-// This editor can only read a previously approved local file or create one
-// new file inside the private directory. It has no contact or send operation.
+// The editor verifies a saved observation, creates a private copy and may
+// derive a local review checklist. It has no contact or send operation.
 import {isDeepStrictEqual as same} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createHash} from 'node:crypto';
@@ -114,6 +114,34 @@ s=verify(fd,0o600)
 if not stat.S_ISREG(s.st_mode) or s.st_size>200 or s.st_nlink!=1:raise SystemExit(4)
 with os.fdopen(fd) as f:print(f.read(201))
 os.close(folder)`;
+// Build a checklist from the just-saved form, never from email or model text.
+// Only the two opaque, job-derived filenames are substituted into this program.
+const checklist=String.raw`import os,stat,pathlib,json
+os.umask(0o077)
+folder=os.open(pathlib.Path.home()/"Rici",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+info=os.fstat(folder)
+if stat.S_IMODE(info.st_mode)!=0o700 or info.st_uid!=os.getuid():raise SystemExit(3)
+fd=os.open("INPUT_FILE",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=folder)
+info=os.fstat(fd)
+if not stat.S_ISREG(info.st_mode) or info.st_size>200 or info.st_nlink!=1 or stat.S_IMODE(info.st_mode)!=0o600 or info.st_uid!=os.getuid():raise SystemExit(4)
+with os.fdopen(fd,"rb") as f:raw=f.read(201)
+data=json.loads(raw)
+if len(raw)>200 or json.dumps(data,separators=(",",":")).encode()!=raw or set(data)!={"menuItems","fulfillment","checkout","booking","delivery"}:raise SystemExit(5)
+n=data["menuItems"]
+if type(n)!=int or not 1<=n<=60 or type(data["delivery"])!=bool:raise SystemExit(6)
+order={"pickup":"Test pickup","delivery":"Test delivery"}[data["fulfillment"]]
+payment={"hosted":"Check hosted checkout","counter":"Check counter payment"}[data["checkout"]]
+calendar={"existing":"Test booking link","none":"Verify no booking"}[data["booking"]]
+availability="Check delivery area" if data["delivery"] else "Confirm no delivery"
+record=dict(steps=["Verify "+str(n)+" menu items",order,payment,calendar,availability],status="owner_review",outbound=False)
+fd=os.open("OUTPUT_FILE",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
+with os.fdopen(fd,"w") as out:
+    json.dump(record,out,separators=(",",":"))
+    out.flush()
+    os.fsync(out.fileno())
+os.fsync(folder)
+os.close(folder)
+print("created")`;
 const command=source=>{
   check(!source.includes("'"),'static program');
   return "python3 -I -c '"+source+"'";
@@ -145,7 +173,8 @@ async function verifyStored(execute,file,sample){
 
 // The previously saved file must match the new browser observation before
 // any typing. Use the observation itself for entry and read the new file back.
-export async function useEditor({execute,desktop},sample,jobId){
+export async function useEditor({execute,desktop},sample,jobId,phase18=false){
+  check(typeof phase18==='boolean','checklist mode');
   const output=fileName(jobId);
   await verifyStored(execute,'Storefront.json',sample);
   const unused=await execute(command(`import os,pathlib
@@ -162,7 +191,21 @@ print(int(not os.path.lexists(pathlib.Path.home()/"Rici"/"${output}")))`),{timeo
     for (const key of line)await desktop('keyboard/key',{key:key===' '?'space':key});
     await focused(desktop,'Rici - sample saved');
     const actual=await verifyStored(execute,output,sample);
-    return {...actual,desktop:true,keyboard:true,fileVerified:true,persistenceVerified:true};
+    if(phase18){
+      const file=output.replace(/^Review-/,'Checklist-');
+      const program=checklist.replace('INPUT_FILE',output).replace('OUTPUT_FILE',file);
+      const created=await execute(command(program),{timeout:8});
+      check(created.trim()==='created','checklist write');
+      const steps=[
+        'Verify '+menuItems+' menu items',
+        fulfillment==='pickup'?'Test pickup':'Test delivery',
+        checkout==='hosted'?'Check hosted checkout':'Check counter payment',
+        booking==='existing'?'Test booking link':'Verify no booking',
+        delivery?'Check delivery area':'Confirm no delivery'
+      ];
+      await verifyStored(execute,file,{steps,status:'owner_review',outbound:false});
+    }
+    return {...actual,desktop:true,keyboard:true,fileVerified:true,persistenceVerified:true,...(phase18?{checklistVerified:true}:{})};
   }finally{
     await desktop('stop',{});
   }

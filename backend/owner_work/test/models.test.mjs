@@ -40,6 +40,14 @@ const expected={business:'Cedar Cafe',currency:'USD',setupCents:42700,billing:'o
   ownerApprovalPending:true,sent:false,menuItemCount:24,fulfillment:'pickup_only',checkout:'hosted',
   integrateExistingBooking:true,exclusions:['training','taxes','support'],reference,observationsMatch:true};
 const failure = status => Response.json({ error: { message: 'PRIVATE_DIAGNOSTIC' } }, { status });
+test('a minor repeated word can be repaired without changing terms or calling a model again',()=>{
+  const a=answer(0,{scope:lines[2].replace('with the','with the the')});
+  const r=render('rici',a,memory,observation);
+  assert.deepEqual(r.repairs,['scope']);assert.equal(r.text,body);
+  for(const pricing of [lines[1].replace('$','-$'),lines[1].replace('$','$-'),lines[1].replace('427','428')])
+    assert.ok(render('rici',{...a,pricing},memory,observation).guard);
+  assert.ok(render('rici',{...a,scope:lines[2].replace('No','No no')},memory,observation).guard);
+});
 const usage = { input_tokens: 432, output_tokens: 123 };
 
 function mock({ reply = i=>JSON.stringify(answer(i)), change, intercept, onRecord, completed=[], noUsage = false } = {}) {

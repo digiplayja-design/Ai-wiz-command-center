@@ -9,6 +9,7 @@ const apiKey='local-test-project-token';
 const id='sbx_localfixture123',sandbox='/sandboxes/'+id;
 const proxy='proxy.us-test.daytona.com',toolbox='/toolbox/'+id;
 const sample={menuItems:7,fulfillment:'delivery',checkout:'counter',booking:'none',delivery:true};
+const expectedChecklist={steps:['Verify 7 menu items','Test delivery','Check counter payment','Verify no booking','Check delivery area'],status:'owner_review',outbound:false};
 const base={id,name:'sample-desktop',labels:{job:randomUUID()},status:'stopped',class:'linux',
   cpu:.5,memory_mib:1024,disk_mib:512,cores_max:1,memory_max_mib:2048,disk_max_mib:3072,
   persistent:true,port_map:[],toolbox_proxy_url:'https://'+proxy+'/toolbox',
@@ -65,6 +66,16 @@ function simulate(t,opt={}){
         return result(opt.occupied?'0':'1');
       }
       assert.ok(c.includes('os.O_NOFOLLOW')&&c.includes('os.O_RDONLY'));
+      if(c.includes('Checklist-')){
+        assert.ok(c.includes(fileName(jobId).replace('Review-','Checklist-')));
+        if(c.includes('os.O_EXCL')){
+          log.push('checklist');
+          assert.ok(c.includes(fileName(jobId)));
+          return result(opt.creationFailed?'':'created');
+        }
+        log.push('checklist-read');
+        return result(JSON.stringify(opt.checklist??expectedChecklist));
+      }
       if(c.includes('Storefront.json')){
         log.push('prior');
         return result(JSON.stringify(opt.prior??sample));
@@ -107,6 +118,28 @@ test('job-specific filenames are opaque, fixed-width and deterministic',()=>{
   assert.equal(fileName(a.toUpperCase()),fileName(a));
   assert.notEqual(fileName(a),fileName(randomUUID()));
 });
+test('authorized checklist is created from the saved form and read back on the same boot',async t=>{
+  const {input,log,posts}=simulate(t);
+  const {elapsedSeconds,...actual}=await acquireComputer({...input,phase18:true});
+  assert.ok(elapsedSeconds>=0&&elapsedSeconds<30);
+  assert.deepEqual(actual,{...sample,desktop:true,keyboard:true,fileVerified:true,persistenceVerified:true,networkBlockReported:true,stopped:true,persistent:true,checklistVerified:true});
+  assert.deepEqual(log,['reserve','prior','check','editor','saved','checklist','checklist-read']);
+  assert.equal(posts().filter(p=>p===sandbox+'/start').length,1);
+  assert.equal(posts().filter(p=>p===sandbox+'/stop').length,1);
+});
+for(const [name,options] of Object.entries({
+  'unknown write result':{creationFailed:true},
+  'changed instruction':{checklist:{...expectedChecklist,steps:['Different task']}},
+  'new action':{checklist:{...expectedChecklist,outbound:true}}
+})){
+  test('checklist stops without retry on '+name,async t=>{
+    const {input,log,posts}=simulate(t,options);
+    await assert.rejects(acquireComputer({...input,phase18:true}),/held: (desktop task|file mismatch|checklist write)/);
+    assert.equal(log.filter(x=>x==='checklist').length,1);
+    assert.equal(posts().filter(p=>p===sandbox+'/start').length,1);
+    assert.equal(posts().at(-1),sandbox+'/stop');
+  });
+}
 test('malformed job, missing authorization or changed evidence cannot wake the machine',async t=>{
   const {input,history}=simulate(t);
   for(const patch of [{jobId:'../bad'},{jobId:null},{observation:{...sample,url:'refused'}},{observation:{...sample,menuItems:9}},{computer:{apiKey,id}},{reserve:null}]){

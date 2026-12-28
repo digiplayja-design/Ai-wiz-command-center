@@ -252,6 +252,7 @@ export function createProvider({ client, record, completed=[] } = {}) {
       try { answer = JSON.parse(raw); } catch { answer = null; }
       draft = render(role, answer, memory, observation,prior);
       await state.log(draft.guard?'held':'validated',{flagged:draft.flagged,source:'private_owner_review',
+        ...(draft.repairs?{repairs:draft.repairs}:{}),
         ...(draft.guard?{reason:draft.reason}:{}),
         observationsMatch:draft.recall?.observationsMatch===true,
         ...(role==='nova'?{draftsMatch:draft.recall?.draftsMatch===true}:{}),

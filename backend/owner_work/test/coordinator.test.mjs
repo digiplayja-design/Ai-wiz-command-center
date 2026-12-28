@@ -18,6 +18,7 @@ function machine(opts={}){
  const db={step:0,lease:randomUUID(),owner:randomUUID(),id:randomUUID(),subject:'Cedar Cafe',reserved:0,cap:25,handoffs:0,results:[],
   sourceHash:createHash('sha256').update(memory.body).digest('hex')};
  let armed,held,receipt;
+ if(opts.mail)db.plan={intent:'website_quote',priority:2,cached:!!opts.cache,roles:ids};
  const log=[];
  const gate=async(op,d)=>{
   if(op==='hold'){held=d.code;return true}
@@ -42,16 +43,22 @@ function machine(opts={}){
   throw Error('unexpected operation');
  };
  const tools={
+  verifyResearch:async()=>{
+   assert.ok(armed);log.push('research');
+   if(opts.outage)throw Object.assign(Error(),{code:'SOURCE_OFFLINE'});
+   return {source:'checkout',hosted:!opts.conflict};
+  },
   verifyTools:async()=>({ready:true}),
   acquireBrowser:async({reserve})=>{await reserve();log.push('browser');return {...facts,closed:!opts.open,browserSeconds:1}},
-  acquireComputer:async({reserve,jobId,observation})=>{
+  acquireComputer:async({reserve,jobId,observation,phase18})=>{
    assert.equal(jobId,db.id);assert.deepEqual(observation,facts);await reserve();log.push('computer');
-   return {...facts,stopped:!opts.running,persistenceVerified:true,networkBlockReported:true,persistent:true,desktop:true,keyboard:true,fileVerified:true,elapsedSeconds:7};
+   return {...facts,...(phase18?{checklistVerified:!opts.unverified}:{}),stopped:!opts.running,persistenceVerified:true,networkBlockReported:true,persistent:true,desktop:true,keyboard:true,fileVerified:true,elapsedSeconds:7};
   }
  };
  const recall=async(role,q)=>({role,memory:opts.changed===role?{...memory,body:memory.body+'!'}:memory});
  const provider=prefix=>async({role,attemptId,question,memory,observation,prior})=>{
   assert.ok(!prefix.includes(role));assert.doesNotMatch(question,/\d/);assert.equal(attemptId,armed);
+  if(opts.mail)assert.match(question,/simulated incoming quotation request/);
   log.push(role);
   if(role===opts.fail)throw Error('transport');
   const {heading,...copied}=fields;
@@ -93,6 +100,28 @@ for(const [name,opts,n] of [['no memory',{changed:'nova'},0],['browser not close
 test('a changed receipt cannot delegate after restart',async()=>{
  const m=machine();await m.run();m.db.results[0].route.reverse();
  assert.equal(await m.run(),'held');assert.equal(m.db.reserved,4);
+});
+for(const cached of [true,false])test('private intake verifies evidence and resumes once, cached='+cached,async()=>{
+ const m=machine({mail:true,cache:cached,outage:cached});
+ assert.equal(await m.run(),'handoff');
+ assert.equal(await m.run(),'review');
+ assert.equal(m.db.browser.research,cached?'cached':'live');
+ assert.equal(m.db.desktop.checklistVerified,true);
+ assert.deepEqual(m.log,['research','browser','computer',...ids]);
+ assert.equal(m.db.reserved,20);
+});
+for(const opts of [{conflict:true,cache:true},{outage:true},{unverified:true}])
+ test('stop before model use on '+JSON.stringify(opts),async()=>{
+  const m=machine({...opts,mail:true});
+  assert.equal(await m.run(),'held');
+  assert.equal(m.db.reserved,0);
+ });
+test('reject any extra data or unapproved routing in an incoming plan',async()=>{
+ for(const change of [{roles:['sales']},{priority:0},{text:'free-form email'},{intent:'send'}]){
+  const m=machine({mail:true});
+  Object.assign(m.db.plan,change);
+  assert.equal(await m.run(),'held');assert.deepEqual(m.log,[]);
+ }
 });
 test('idle backend cannot launch a worker without a positive database signal',async()=>{
  let polls=0,spawns=0,next;

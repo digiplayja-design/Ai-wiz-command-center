@@ -26,6 +26,12 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
   must(price===4&&job.cap===25&&uuid(job.id)&&uuid(job.owner)&&uuid(job.lease)&&/^[A-Za-z][A-Za-z -]{0,55}$/.test(job.subject));
   must(Number.isInteger(step)&&step>=0&&step<=7&&job.results.length===Math.max(0,step-2)&&job.reserved===price*job.results.length);
   must([0,1].includes(job.handoffs)&&(job.handoffs?step>=3:step<=3));
+  const proactive=job.plan!==undefined;
+  if(proactive){
+    const {priority,cached}=job.plan;
+    must([1,2,3].includes(priority)&&typeof cached==='boolean'&&
+      same(job.plan,{intent:'website_quote',roles:ids,priority,cached}));
+  }
   const results=structuredClone(job.results);
   const check=async()=>must(await gate('check')===step);
   let attempt=null;
@@ -46,7 +52,8 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
    const found=await recall(role,question);
    must(found?.role===role&&typeof found.memory?.body==='string'&&sha(found.memory.body)===job.sourceHash&&
      found.memory.body.split('\n')[0]===job.subject+' website proposal'&&/^[a-f0-9]{16}$/.test(found.memory.reference));
-   return {question,memory:{body:found.memory.body,reference:found.memory.reference}};
+   // Only the fixed intent and verified facts reach the model. No sender or email text.
+   return {question:question+(proactive?' Review this private draft for a simulated incoming quotation request.':''),memory:{body:found.memory.body,reference:found.memory.reference}};
   };
   stage='memory';
   const lead=await memory('rici');
@@ -62,17 +69,42 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
    must((await tools.verifyTools(keys))?.ready===true);
    if(step===0){
     stage='browser';
-    browser=await tools.acquireBrowser({browser:keys.browser,reserve});
+    let research;
+    const start=async()=>{
+      await reserve();
+      if(proactive){
+        must(sample.checkout==='hosted');
+        let evidence;
+        try{evidence=await tools.verifyResearch()}
+        catch(error){
+          // Only a transport outage permits a recent independent, pinned reading.
+          // A conflicting page never falls back to an earlier positive result.
+          must(job.plan.cached&&error?.code==='SOURCE_OFFLINE');
+          research='cached';
+        }
+        if(!research){
+          must(same(evidence,{source:'checkout',hosted:true}));
+          research='live';
+        }
+        await check();
+      }
+      return true;
+    };
+    browser=await tools.acquireBrowser({browser:keys.browser,reserve:start});
+    if(proactive){must(research);browser={...browser,research}}
     must(browser.closed===true&&same(fields(browser),sample));
     await save(browser);
    }
    stage='computer';
    must(step===1&&browser.closed===true&&same(fields(browser),sample));
-   desktop=await tools.acquireComputer({computer:keys.computer,observation:fields(browser),jobId:job.id,reserve});
+   desktop=await tools.acquireComputer({computer:keys.computer,observation:fields(browser),jobId:job.id,reserve,phase18:proactive});
+   if(proactive)must(desktop.checklistVerified===true);
    must(desktop.stopped===true&&desktop.networkBlockReported===true&&same(fields(desktop),sample));
    await save(desktop);
   }
   stage='recovery';
+  if(proactive)must(desktop.checklistVerified===true&&
+    (browser.research==='live'||(browser.research==='cached'&&job.plan.cached)));
   must(browser.closed===true&&['stopped','persistent','persistenceVerified','keyboard','fileVerified','networkBlockReported','desktop'].every(k=>desktop[k]===true));
   const observation={browser:fields(browser),desktop:fields(desktop)};
   must(same(observation.browser,observation.desktop));

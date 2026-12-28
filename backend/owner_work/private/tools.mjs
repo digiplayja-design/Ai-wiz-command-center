@@ -4,6 +4,7 @@ import {preflightV2,resumeV2} from './v2.mjs';
 import {fileName,useEditor} from './desktop.mjs';
 import {verifyBrowser,runBrowser,matchesSample} from './browser.mjs';
 import {isDeepStrictEqual as equal} from 'node:util';
+export {verifyResearch} from './research.mjs';
 
 // Keep the authorization and observation separate so a malformed receipt
 // cannot wake a computer, even if it conforms to the permitted field types.
@@ -24,10 +25,10 @@ export async function acquireBrowser({browser,reserve}){
   return runBrowser({apiKey,project,sample,reserve});
 }
 
-export async function acquireComputer({computer,observation,jobId,reserve}){
+export async function acquireComputer({computer,observation,jobId,reserve,phase18=false}){
   const {apiKey,id,name}=computer;
   fileName(jobId);
   const sample=Object.freeze(structuredClone(observation));
   checkObservation(computer,sample);
-  return resumeV2({apiKey,sandboxId:id,name,reserve,work:tools=>useEditor(tools,sample,jobId)});
+  return resumeV2({apiKey,sandboxId:id,name,reserve,work:tools=>useEditor(tools,sample,jobId,phase18)});
 }

@@ -59,3 +59,66 @@ with tempfile.TemporaryDirectory() as tmp:
   assert.equal(result.status,0,result.stderr);
   assert.deepEqual(JSON.parse(result.stdout),{menuItems:7,fulfillment:'delivery',checkout:'counter',booking:'none',delivery:true});
 });
+
+test('local checklist uses only validated observations and rejects unsafe files',t=>{
+  const code=readFileSync(new URL('../private/desktop.mjs',import.meta.url),'utf8');
+  const extract=key=>code.split('const '+key+'=String.raw`')[1].split('`;')[0];
+  const source=fileName(randomUUID());
+  const output=source.replace('Review-','Checklist-');
+  const create=extract('checklist').replace('INPUT_FILE',source).replace('OUTPUT_FILE',output);
+  const read=extract('readback').replace('INPUT_FILE',output);
+  assert.ok(!create.includes("'")&&!read.includes("'"));
+  const script=String.raw`import json,pathlib,tempfile,os,stat
+c=CREATE_CODE
+r=READ_CODE
+def refuse(program):
+    try:exec(program,{})
+    except (SystemExit,OSError,ValueError,KeyError):return
+    raise AssertionError("unexpected success")
+with tempfile.TemporaryDirectory() as tmp:
+    os.environ["HOME"]=tmp
+    root=pathlib.Path(tmp)/"Rici"
+    root.mkdir(mode=0o700)
+    source=root/SOURCE_NAME
+    target=root/OUTPUT_NAME
+    def write(**changes):
+        data=dict(menuItems=11,fulfillment="pickup",checkout="hosted",booking="existing",delivery=False)
+        data.update(changes)
+        source.write_text(json.dumps(data,separators=(",",":")))
+        source.chmod(0o600)
+    for change in [{"menuItems":True},{"menuItems":61},{"delivery":1},{"checkout":"other"},{"extra":"reject"}]:
+        write(**change)
+        refuse(c)
+        assert not target.exists()
+    write()
+    source.chmod(0o644)
+    refuse(c)
+    source.chmod(0o600)
+    alias=root/"alias"
+    os.link(source,alias)
+    refuse(c)
+    alias.unlink()
+    target.symlink_to(alias)
+    refuse(c)
+    assert not alias.exists()
+    target.unlink()
+    exec(c,{})
+    assert stat.S_IMODE(target.stat().st_mode)==0o600
+    exec(r,{})
+    before=target.read_bytes()
+    refuse(c)
+    assert target.read_bytes()==before
+    target.unlink()
+    source.rename(alias)
+    source.symlink_to(alias)
+    refuse(c)
+    assert not target.exists()
+`.replace('CREATE_CODE',JSON.stringify(create)).replace('READ_CODE',JSON.stringify(read))
+   .replace('SOURCE_NAME',JSON.stringify(source)).replace('OUTPUT_NAME',JSON.stringify(output));
+  const result=spawnSync('python3',['-I','-c',script],{encoding:'utf8',env:{PATH:process.env.PATH},timeout:5000});
+  if(result.error?.code==='ENOENT'){t.skip('Python unavailable');return}
+  assert.equal(result.status,0,result.stderr);
+  const [signal,record]=result.stdout.trim().split('\n');
+  assert.equal(signal,'created');
+  assert.deepEqual(JSON.parse(record),{steps:['Verify 11 menu items','Test pickup','Check hosted checkout','Test booking link','Confirm no delivery'],status:'owner_review',outbound:false});
+});
