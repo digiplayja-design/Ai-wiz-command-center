@@ -1,6 +1,8 @@
+import {registerCommandCenter} from './command_center/index.mjs';
 import {WorkflowError,fail,uuid,plan,revision,text} from './model.mjs';
 
 export function registerAgentStudio(app,{database,requireUser,loadContext,aiAccess,generate,logger=console}={}){
+ registerCommandCenter(app,{database,requireUser});
  const base='/api/agent-studio/workflows',active=new Map(),starting=new Set();
  const call=async(actor,action,id=null,data={})=>{
   const r=await database.rpc('korlix_agent_workflow_v1',{p_actor:actor,p_action:action,p_id:id,p_data:data});
