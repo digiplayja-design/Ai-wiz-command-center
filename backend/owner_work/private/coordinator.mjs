@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
 import {ids,roles,price} from './core.mjs';
-import {validRoute,taskRequest} from './roles.mjs';
+import {validRoute,validThread,decisions,taskRequest} from './roles.mjs';
 
 const must=x=>{if(!x)throw Error('Owner review stopped')};
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
@@ -17,6 +17,7 @@ const duties=[
  'Check the previous four drafts against the saved quote and verify approval is pending.'
 ];
 const byParagraph=text=>text.split('\n\n').sort();
+const threadQuestion=' Assess the status follow-up and then the request to add delivery. Keep both pending owner review.';
 const passedUsage=({input,output,consumed})=>Number.isSafeInteger(input)&&input>0&&Number.isSafeInteger(output)&&output>0&&
  (consumed===null||Number.isSafeInteger(consumed)&&consumed>=0&&consumed<price)&&2.5*input+5*output<price*10000;
 
@@ -27,10 +28,12 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
   must(Number.isInteger(step)&&step>=0&&step<=7&&job.results.length===Math.max(0,step-2)&&job.reserved===price*job.results.length);
   must([0,1].includes(job.handoffs)&&(job.handoffs?step>=3:step<=3));
   const proactive=job.plan!==undefined;
+  const thread=job.plan?.thread;
   if(proactive){
     const {priority,cached}=job.plan;
+    if(Object.hasOwn(job.plan,'thread'))must(validThread(thread));
     must([1,2,3].includes(priority)&&typeof cached==='boolean'&&
-      same(job.plan,{intent:'website_quote',roles:ids,priority,cached}));
+      same(job.plan,{intent:'website_quote',roles:ids,priority,cached,...(thread?{thread}:{})}));
   }
   const results=structuredClone(job.results);
   const check=async()=>must(await gate('check')===step);
@@ -53,7 +56,8 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
    must(found?.role===role&&typeof found.memory?.body==='string'&&sha(found.memory.body)===job.sourceHash&&
      found.memory.body.split('\n')[0]===job.subject+' website proposal'&&/^[a-f0-9]{16}$/.test(found.memory.reference));
    // Only the fixed intent and verified facts reach the model. No sender or email text.
-   return {question:question+(proactive?' Review this private draft for a simulated incoming quotation request.':''),memory:{body:found.memory.body,reference:found.memory.reference}};
+   return {question:question+(proactive?' Review this private draft for a simulated incoming quotation request.':'')+
+      (thread?threadQuestion:''),memory:{body:found.memory.body,reference:found.memory.reference},...(thread?{thread}:{})};
   };
   stage='memory';
   const lead=await memory('rici');
@@ -110,6 +114,7 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
   must(same(observation.browser,observation.desktop));
   const validStep=(s,i)=>{
     must(s?.role===ids[i]&&s.matched===true&&uuid(s.attemptId)&&s.attempts===1&&!s.approvedAt&&
+      s.question.endsWith(threadQuestion)===Boolean(thread)&&
       s.flagged===s.dispatchStop&&(!s.flagged||i===4)&&s.flagged===!passedUsage(s.usage)&&
       same(byParagraph(s.text),byParagraph(lead.memory.body)));
     if(i===0)must(validRoute(s.route));
@@ -125,12 +130,16 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
    const lookup=await memory(role);
    must(same(lookup.memory,lead.memory));
    const request={role,...lookup,observation,...(role==='nova'?{prior:results.map(({role,text})=>({role,text}))}:{})};
+   // Read four independent decisions from the job's validated audit entries.
+   // No current memory or default decision can stand in for a missing receipt.
+   if(thread&&role==='nova')request.receipts=await gate('thread');
    taskRequest({...request,attemptId:'preflight'});
    stage='agent';
    await reserve();
    await check();
    const answer=await generate({...request,attemptId:attempt});
    must(!answer.guard&&answer.flagged===false&&answer.recall?.observationsMatch===true&&
+     (!thread||(answer.recall.threadChecked===true&&Object.entries(decisions).every(([k,v])=>answer.recall[k]===v)))&&
      answer.recall.reference===lead.memory.reference&&answer.recall.ownerApprovalPending===true&&answer.recall.sent===false&&
      (role!=='nova'||answer.recall.draftsMatch===true));
    const usage={input:answer.inputTokens,output:answer.outputTokens,consumed:answer.consumedCents};

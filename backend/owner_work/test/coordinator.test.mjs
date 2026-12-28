@@ -14,16 +14,25 @@ const fields={
  status:'Status: Private draft. Unsent. Owner approval pending.'
 };
 const memory={body:Object.values(fields).join('\n\n'),reference:'0123456789abcdef'};
+const threadPlan={followUp:'status',change:'add_delivery'};
+const decisions={followUpDecision:'private_draft_only',changeDecision:'owner_review_unpriced_base_unchanged'};
 function machine(opts={}){
  const db={step:0,lease:randomUUID(),owner:randomUUID(),id:randomUUID(),subject:'Cedar Cafe',reserved:0,cap:25,handoffs:0,results:[],
   sourceHash:createHash('sha256').update(memory.body).digest('hex')};
  let armed,held,receipt;
  if(opts.mail)db.plan={intent:'website_quote',priority:2,cached:!!opts.cache,roles:ids};
+ if(opts.thread)db.plan.thread=threadPlan;
  const log=[];
+ const receipts=[];
  const gate=async(op,d)=>{
   if(op==='hold'){held=d.code;return true}
   if(held||receipt)return null;
-  if(op==='check')return db.step;
+  if(op==='check')return opts.revoke===db.step?null:db.step;
+  if(op==='thread'){
+   assert.equal(db.step,6);assert.equal(armed,undefined);
+   assert.deepEqual(receipts,ids.slice(0,4).map(role=>({role,...decisions})));
+   return opts.incomplete?receipts.slice(1):receipts;
+  }
   if(op==='tools')return {browser:{sample:facts},computer:{sample:facts}};
   if(op==='reserve'){
    assert.equal(armed,undefined);assert.equal(d.step,db.step);
@@ -55,17 +64,32 @@ function machine(opts={}){
    return {...facts,...(phase18?{checklistVerified:!opts.unverified}:{}),stopped:!opts.running,persistenceVerified:true,networkBlockReported:true,persistent:true,desktop:true,keyboard:true,fileVerified:true,elapsedSeconds:7};
   }
  };
- const recall=async(role,q)=>({role,memory:opts.changed===role?{...memory,body:memory.body+'!'}:memory});
- const provider=prefix=>async({role,attemptId,question,memory,observation,prior})=>{
+ const recall=async(role,q)=>{
+  assert.doesNotMatch(q,/follow-up|add delivery|simulated/);
+  return {role,memory:opts.changed===role?{...memory,body:memory.body+'!'}:memory};
+ };
+ const provider=prefix=>async({role,attemptId,question,memory,observation,prior,thread,receipts:priorReceipts})=>{
   assert.ok(!prefix.includes(role));assert.doesNotMatch(question,/\d/);assert.equal(attemptId,armed);
   if(opts.mail)assert.match(question,/simulated incoming quotation request/);
+  if(opts.thread){
+   assert.deepEqual(thread,threadPlan);
+   assert.match(question,/status follow-up.*add delivery/);
+   assert.deepEqual(priorReceipts,role==='nova'?receipts:undefined);
+  }
   log.push(role);
   if(role===opts.fail)throw Error('transport');
   const {heading,...copied}=fields;
   const answer={business:'Cedar Cafe',amountMinorUnits:42700,currency:'USD',...copied,reference:memory.reference,
    flagged:false,observationsMatch:true,...(role==='rici'?{route:ids.slice(1)}:{}),...(role==='nova'?{draftsMatch:true}:{})};
   if(role==='nova')assert.deepEqual(prior.map(s=>s.role),ids.slice(0,4));
-  return {...render(role,answer,memory,observation,prior),inputTokens:role===opts.unknown?null:120,outputTokens:20,consumedCents:null};
+  if(thread)Object.assign(answer,decisions);
+  const draft=render(role,answer,memory,observation,prior,thread,priorReceipts);
+  if(draft.recall?.threadChecked){
+   const {followUpDecision,changeDecision}=draft.recall;
+   receipts.push({role,followUpDecision,changeDecision});
+   if(opts.unchecked===role)delete draft.recall.threadChecked;
+  }
+  return {...draft,inputTokens:role===opts.unknown?null:120,outputTokens:20,consumedCents:null};
  };
  const workflow=async({roles,dispatch})=>{
   if(process.env.LOCAL_WORKFLOW_TEST==='1'){
@@ -127,4 +151,42 @@ test('idle backend cannot launch a worker without a positive database signal',as
  let polls=0,spawns=0,next;
  observe({schedule:fn=>{next=fn},open:()=>({rpc:async()=>[false,null,true][polls++]}),launch:async()=>{spawns++;return true}});
  await next();await next();assert.equal(spawns,0);await next();assert.equal(spawns,1);
+});
+test('quotation, follow-up and change share one route and five isolated attempts',async()=>{
+ const m=machine({mail:true,thread:true});
+ assert.equal(await m.run(),'handoff');
+ assert.equal(await m.run(),'review');
+ assert.deepEqual(m.log,['research','browser','computer',...ids]);
+ assert.equal(m.db.reserved,20);
+ for(const row of m.db.results){
+  assert.deepEqual(row.text.split('\n\n').sort(),Object.values(fields).sort());
+  assert.equal(row.approvedAt,undefined);
+  assert.equal(row.attempts,1);
+  assert.ok(!('thread' in row||'receipts' in row));
+ }
+});
+test('malformed or expanded event summaries cannot start tools or reserve a session',async()=>{
+ for(const thread of [null,undefined,{},[],{...threadPlan,change:'included'},{...threadPlan,raw:'input'}]){
+  const m=machine({mail:true});m.db.plan.thread=thread;
+  assert.equal(await m.run(),'held');assert.deepEqual(m.log,[]);assert.equal(m.db.reserved,0);
+ }
+});
+test('removing or adding a change after handoff does not unlock another paid step',async()=>{
+ for(const thread of [true,false]){
+  const m=machine({mail:true,thread});
+  assert.equal(await m.run(),'handoff');
+  if(thread)delete m.db.plan.thread;
+  else m.db.plan.thread=threadPlan;
+  assert.equal(await m.run(),'held');assert.equal(m.db.reserved,4);
+ }
+});
+for(const [name,opts,cents] of [
+ ['permission withdrawn',{revoke:3},4],['decision omitted',{unchecked:'sales'},12],['missing receipt',{incomplete:true},16]
+])test('stop three-event work on '+name,async()=>{
+ const m=machine({mail:true,thread:true,...opts});
+ assert.equal(await m.run(),'handoff');
+ assert.equal(await m.run(),'held');
+ assert.equal(m.db.reserved,cents);
+ assert.ok(!m.log.includes('nova'));
+ assert.equal(m.end().receipt,undefined);
 });

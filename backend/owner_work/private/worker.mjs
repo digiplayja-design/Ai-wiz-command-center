@@ -5,6 +5,7 @@ import {openOwnerMemory} from '/app/chat_memory/owner.mjs';
 import {runPrivateReview} from '/opt/temporal_pilot/pilot.mjs';
 import * as tools from './tools.mjs';
 import OpenAI from 'openai';
+import {refreshAvailability} from './availability.mjs';
 
 async function main(){
  const {database,rpc}=connect();
@@ -16,6 +17,13 @@ async function main(){
  const gate=(op,data=null)=>rpc(op,job.lease,data);
  try{
    if(!api.owns({id:job.owner}))throw Error();
+   if(job.step===0&&job.plan?.thread){
+     const spec=await gate('calendar');
+     if(spec){
+       const refreshed=await refreshAvailability(spec);
+       if(await gate('times',{refreshed})!==true)throw Error();
+     }
+   }
    const recall=async(role,command)=>api.recall({user:{id:job.owner},enabled:true,command});
    const record=async event=>{
      const detail={...event,job:job.id,pilot:'private-owner-work-v1'};

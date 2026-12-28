@@ -8,7 +8,7 @@ import {connect} from './access.mjs';
 const runner=fileURLToPath(new URL('./worker.mjs',import.meta.url));
 function child(){
  const env={NODE_ENV:'production',RAYON_NUM_THREADS:'1',TOKIO_WORKER_THREADS:'1'};
- for(const name of ['PATH','LANG','SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','OPENAI_API_KEY','RENDER','RENDER_INSTANCE_ID','RENDER_GIT_COMMIT']){
+ for(const name of ['PATH','LANG','PORT','SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','OPENAI_API_KEY','RENDER','RENDER_INSTANCE_ID','RENDER_GIT_COMMIT']){
   if(process.env[name])env[name]=process.env[name];
  }
  return new Promise(resolve=>{

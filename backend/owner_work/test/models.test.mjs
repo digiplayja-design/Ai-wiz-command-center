@@ -105,6 +105,75 @@ const noLeaks=h=>{
   assert.ok(!audit.includes(reference));
   assert.doesNotMatch(audit,/Cedar Cafe|427 USD|PRIVATE_DIAGNOSTIC|proposal|question|access_token|prior|prompt/);
 };
+const thread={followUp:'status',change:'add_delivery'};
+const checks={
+  followUpDecision:'private_draft_only',
+  changeDecision:'owner_review_unpriced_base_unchanged'
+};
+const savedChecks=()=>ids.slice(0,4).map(role=>({role,...checks}));
+test('each role reviews all three events once, with only Nova receiving prior decisions',async()=>{
+  const h=mock({reply:i=>JSON.stringify(answer(i,checks))});
+  for(const [i,role] of ids.entries()){
+    const receipts=i===4?savedChecks():undefined;
+    const result=await h.generate(job(i,{thread,receipts}));
+    assert.equal(result.flagged,false);
+    assert.deepEqual(result.recall,{...expected,...(i===4?{draftsMatch:true}:{}),threadChecked:true,...checks});
+    assert.deepEqual(result.text.split('\n\n').sort(),[...lines].sort());
+    const req=creates(h)[i].body;
+    const content=JSON.parse(req.input);
+    assert.equal(content.role,role);
+    assert.deepEqual(content.events,['original website quotation request','status follow-up','request to add delivery']);
+    assert.deepEqual(content.receipts,receipts);
+    assert.deepEqual(content.prior,i===4?verified():undefined);
+    assert.deepEqual(content.memory,namedMemory);
+    assert.deepEqual(req.agent.tools,[]);
+    assert.equal(req.spend_control.limit,4);
+    const schema=req.agent.text.format.schema;
+    for(const [key,value] of Object.entries(checks)){
+      assert.ok(schema.required.includes(key));
+      assert.deepEqual(schema.properties[key].enum,[value,'unresolved']);
+      assert.ok(!schemas[role].required.includes(key));
+    }
+    const event=h.audit.find(e=>e.role===role&&e.event==='validated');
+    assert.equal(event.threadChecked,true);
+    assert.equal(event.followUpDecision,checks.followUpDecision);
+    assert.equal(event.changeDecision,checks.changeDecision);
+  }
+  assert.equal(creates(h).length,5);
+  assert.equal(h.audit.filter(e=>e.event==='deleted').length,5);
+  noLeaks(h);
+});
+test('uncertain thread decisions do not get a verified receipt and never start the next role',async()=>{
+  for(const conflict of [{changeDecision:'unresolved'},{followUpDecision:'contact'},{changeDecision:undefined},
+    {status:'Approved.'},{amountMinorUnits:64200},{scope:lines[2].replace('No delivery','Includes delivery')}]){
+    const h=mock({reply:JSON.stringify(answer(0,{...checks,...conflict}))});
+    const result=await h.generate(job(0,{thread}));
+    assert.ok(result.guard);
+    assert.ok(h.audit.every(e=>!e.threadChecked&&e.event!=='validated'));
+    assert.equal(h.audit.at(-1).event,'deleted');
+    await assert.rejects(h.generate(job(1,{thread})));
+    assert.equal(creates(h).length,1);
+  }
+});
+test('untrusted events and incomplete or contradictory previous decisions are rejected before use',async()=>{
+  const h=mock({completed:ids.slice(0,4)});
+  for(const receipts of [undefined,[],savedChecks().reverse(),savedChecks().slice(1),
+    savedChecks().map((d,i)=>i===2?{...d,changeDecision:'unresolved'}:d),
+    savedChecks().map((d,i)=>i===1?{...d,sender:'untrusted'}:d)]){
+    await assert.rejects(h.generate(job(4,{thread,receipts})));
+  }
+  for(const bad of [null,1,{...thread,fee:0},{...thread,change:'accept'},{followUp:'status'}]){
+    await assert.rejects(h.generate(job(4,{thread:bad,receipts:savedChecks()})));
+  }
+  assert.equal(h.calls.length,0);
+});
+test('a thread can neither be removed nor expanded after the first paid attempt',async()=>{
+  const h=mock({reply:JSON.stringify(answer(0,checks))});
+  await h.generate(job(0,{thread}));
+  await assert.rejects(h.generate(job(1)));
+  await assert.rejects(h.generate(job(1,{thread,receipts:savedChecks()})));
+  assert.equal(creates(h).length,1);
+});
 
 test('all five use verified observations and isolated sessions, only Nova sees the four drafts',async()=>{
   const h=mock();
@@ -146,6 +215,7 @@ test('all five use verified observations and isolated sessions, only Nova sees t
   assert.equal(new Set(creates(h).map(c=>c.body.metadata.request_id)).size,5);
   assert.equal(new Set(h.audit.filter(e=>e.event==='session').map(e=>e.session_id)).size,5);
   assert.equal(h.audit.filter(e=>e.event==='deleted').length,5);
+  assert.ok(h.audit.every(e=>!('threadChecked' in e)));
   assert.deepEqual(h.audit.filter(e=>e.event==='validated').map(e=>[e.role,e.flagged,e.source,e.observationsMatch]),
     ids.map(role=>[role,false,'private_owner_review',true]));
   noLeaks(h);

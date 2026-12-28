@@ -211,8 +211,10 @@ export function createProvider({ client, record, completed=[] } = {}) {
   return async function generate(request) {
     const {instructions,input,schema}=taskRequest(request);
     const {role,attemptId,signal}=request;
-    const {memory,observation,prior}=structuredClone({memory:request.memory,observation:request.observation,prior:request.prior});
-    if(source)verify(isDeepStrictEqual(source,{memory,observation}));
+    const {memory,observation,prior,thread,receipts}=structuredClone({
+      memory:request.memory,observation:request.observation,prior:request.prior,thread:request.thread,receipts:request.receipts
+    });
+    if(source)verify(isDeepStrictEqual(source,{memory,observation,thread}));
     if(role!==nextRole || attempts.has(attemptId))throw Error('Stale or unauthorized recall.');
     const clock = AbortSignal.timeout(timeout);
     const stop = signal ? AbortSignal.any([signal, clock]) : clock;
@@ -229,7 +231,7 @@ export function createProvider({ client, record, completed=[] } = {}) {
     stop.throwIfAborted();
     // Consume before the first await. A failed or concurrent create cannot retry.
     nextRole = null;
-    source={memory,observation};
+    source={memory,observation,thread};
     attempts.add(attemptId);
     await state.log('start', { delegatedBy: role === 'rici' ? 'owner' : 'rici' });
     stop.throwIfAborted();
@@ -250,11 +252,14 @@ export function createProvider({ client, record, completed=[] } = {}) {
       verify(typeof raw === 'string' && raw.length <= 20000);
       let answer;
       try { answer = JSON.parse(raw); } catch { answer = null; }
-      draft = render(role, answer, memory, observation,prior);
+      draft = render(role,answer,memory,observation,prior,thread,receipts);
       await state.log(draft.guard?'held':'validated',{flagged:draft.flagged,source:'private_owner_review',
         ...(draft.repairs?{repairs:draft.repairs}:{}),
         ...(draft.guard?{reason:draft.reason}:{}),
         observationsMatch:draft.recall?.observationsMatch===true,
+        ...(thread&&draft.recall?.threadChecked===true?{
+          threadChecked:true,followUpDecision:draft.recall.followUpDecision,changeDecision:draft.recall.changeDecision
+        }:{}),
         ...(role==='nova'?{draftsMatch:draft.recall?.draftsMatch===true}:{}),
         ...(draft.route?{route:[...draft.route]}:{})});
     } catch (error) {

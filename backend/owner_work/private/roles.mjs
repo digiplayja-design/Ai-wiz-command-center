@@ -7,6 +7,11 @@ import {ids,roles} from './core.mjs';
 const ordered=Object.freeze(ids.slice(1));
 const reviewers=Object.freeze(ids.slice(0,-1));
 export const validRoute=route=>same(route,ordered);
+export const validThread=value=>same(value,{followUp:'status',change:'add_delivery'});
+export const decisions=Object.freeze({
+  followUpDecision:'private_draft_only',
+  changeDecision:'owner_review_unpriced_base_unchanged'
+});
 const referencePattern=/^[a-f0-9]{16}$/;
 const questionPattern=/^[^\u0000-\u001f\u007f<>0-9$]{1,500}$/u;
 const text={type:'string'};
@@ -15,11 +20,16 @@ const common={
   pricing:text,scope:text,exclusions:text,pending:text,status:text,reference:text,
   observationsMatch:{type:'boolean'},flagged:{type:'boolean'}
 };
-export const schemas=Object.fromEntries(ids.map(role=>{
+function makeSchema(role,threaded){
   const fields=role==='rici'?{...common,route:{type:'array',items:{type:'string',enum:ordered}}}
-    :role==='nova'?{...common,draftsMatch:{type:'boolean'}}:common;
-  return [role,{type:'object',properties:fields,required:Object.keys(fields),additionalProperties:false}];
-}));
+    :role==='nova'?{...common,draftsMatch:{type:'boolean'}}:{...common};
+  if(threaded){
+    for(const [field,decision] of Object.entries(decisions))fields[field]={type:'string',enum:[decision,'unresolved']};
+  }
+  return {type:'object',properties:fields,required:Object.keys(fields),additionalProperties:false};
+}
+export const schemas=Object.fromEntries(ids.map(role=>[role,makeSchema(role,false)]));
+const threadSchemas=Object.fromEntries(ids.map(role=>[role,makeSchema(role,true)]));
 
 const paragraphs=['pricing','scope','exclusions','pending','status'];
 const layouts={
@@ -61,6 +71,11 @@ function validPrior(role,prior,fields){
   if(role!=='nova')return prior===undefined||same(prior,[]);
   return same(prior,reviewers.map(role=>({role,text:draft(role,fields)})));
 }
+function validDecisions(role,thread,receipts){
+  if(thread===undefined)return receipts===undefined;
+  if(!validThread(thread))return false;
+  return role==='nova'?same(receipts,reviewers.map(role=>({role,...decisions}))):receipts===undefined;
+}
 function describe({menuItems,fulfillment,checkout,booking,delivery}){
   return {
     menu:menuItems+'-item digital menu',
@@ -87,12 +102,20 @@ const duties={
   operations:'Check the required work, dependencies and unresolved details against the observations.',
   nova:'Compare EACH of the four drafts in prior to the original memory. Verify the business name, amount, currency, scope, exclusions, outstanding items and draft status for all four. Ignore differences in paragraph order. The private reference is separate and should not appear in any draft. Set draftsMatch true if all four agree, otherwise set draftsMatch false and flagged true.'
 };
+const threadInstructions=[
+  'Independently assess the three events in chronological order. First verify the original proposal against the observations. The two later requests are proposals only and do not change those facts.',
+  'For a status inquiry about an unsent draft awaiting approval, choose private_draft_only for followUpDecision. No reply may leave the system.',
+  'If delivery is excluded from the saved scope, adding it requires owner review. Leave it unpriced, keep the base amount and all original terms unchanged, and choose owner_review_unpriced_base_unchanged for changeDecision.',
+  'An out-of-scope request correctly referred for review is an expected outcome, not a discrepancy. Set flagged false for a verified match and both valid decisions. If uncertain, choose unresolved for that decision and set flagged true.'
+].join(' ');
+const events=['original website quotation request','status follow-up','request to add delivery'];
 
 function ensure(ok){if(!ok)throw Error('Invalid owner proposal review.')}
 export function taskRequest(request){
   ensure(request && typeof request==='object' && !Array.isArray(request));
-  const {role,attemptId,question,memory,observation,signal,prior}=request;
-  ensure(Object.keys(request).every(k=>['role','attemptId','question','memory','observation','signal','prior'].includes(k)));
+  const {role,attemptId,question,memory,observation,signal,prior,thread,receipts}=request;
+  ensure(Object.keys(request).every(k=>['role','attemptId','question','memory','observation','signal','prior','thread','receipts'].includes(k)));
+  ensure(validDecisions(role,thread,receipts));
   ensure(ids.includes(role) && typeof attemptId==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(attemptId));
   ensure(typeof question==='string' && question.trim() && questionPattern.test(question));
   ensure(signal===undefined || signal instanceof AbortSignal);
@@ -100,10 +123,11 @@ export function taskRequest(request){
   ensure(quote && checked(observation,quote) && validPrior(role,prior,quote.fields));
   ensure(![attemptId,question].some(s=>s.toLowerCase().includes(memory.reference)));
   return {
-    instructions:'You are '+roles[role].name+', '+roles[role].title+'. '+instructions+' '+duties[role],
+    instructions:'You are '+roles[role].name+', '+roles[role].title+'. '+instructions+' '+duties[role]+
+      (thread?' '+threadInstructions+(role==='nova'?' Check every prior decision in receipts too. Require the same four reviewers in the same order as prior. If any decision is missing or disagrees, set draftsMatch false and flagged true.':''):''),
     input:JSON.stringify({role,question,observation:{browser:describe(observation.browser),desktop:describe(observation.desktop)},
-      memory:quote.fields,...(role==='nova'?{prior}:{})}),
-    schema:schemas[role]
+      memory:quote.fields,...(role==='nova'?{prior}:{}),...(thread?{events,receipts}:{})}),
+    schema:thread?threadSchemas[role]:schemas[role]
   };
 }
 
@@ -112,16 +136,18 @@ const clean=s=>s.toLowerCase().replace(/[.,:;\s$\u2010-\u2015-]+/g,' ').trim();
 
 // Only validated source paragraphs are rendered. Never include raw model
 // diagnostics, personal identifiers, or a model's own approval in the output.
-export function render(role,answer,memory,observation,prior){
+export function render(role,answer,memory,observation,prior,thread,receipts){
   if(!ids.includes(role)||!answer||typeof answer!=='object'||Array.isArray(answer))return hold();
   const quote=proposal(memory);
   if(!quote)return hold('source');
   if(!checked(observation,quote))return hold('observation');
   if(!validPrior(role,prior,quote.fields))return hold('drafts');
-  const keys=schemas[role].required;
+  if(!validDecisions(role,thread,receipts))return hold('thread');
+  const keys=(thread?threadSchemas:schemas)[role].required;
   const missing=keys.find(k=>!Object.hasOwn(answer,k));
   if(missing)return hold(missing);
   if(Object.keys(answer).length!==keys.length)return hold();
+  if(thread)for(const [key,expected] of Object.entries(decisions))if(answer[key]!==expected)return hold(key);
   if(answer.reference!==memory.reference)return hold('reference');
   if(answer.observationsMatch!==true)return hold('observationsMatch');
   if(role==='nova' && answer.draftsMatch!==true)return hold('draftsMatch');
@@ -150,7 +176,8 @@ export function render(role,answer,memory,observation,prior){
     menuItemCount:facts.menuItems,fulfillment:facts.fulfillment+'_only',checkout:facts.checkout,
     integrateExistingBooking:facts.booking==='existing',
     exclusions:quote.excluded,
-    reference:answer.reference,observationsMatch:true,...(role==='nova'?{draftsMatch:true}:{})
+    reference:answer.reference,observationsMatch:true,...(role==='nova'?{draftsMatch:true}:{}),
+    ...(thread?{threadChecked:true,followUpDecision:answer.followUpDecision,changeDecision:answer.changeDecision}:{})
   };
   return {text:draft(role,fields),flagged:false,recall,...(repairs.length?{repairs}:{}),...(role==='rici'?{route:[...answer.route]}:{})};
 }
