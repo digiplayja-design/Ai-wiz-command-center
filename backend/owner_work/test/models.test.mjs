@@ -50,7 +50,7 @@ test('a minor repeated word can be repaired without changing terms or calling a 
 });
 const usage = { input_tokens: 432, output_tokens: 123 };
 
-function mock({ reply = i=>JSON.stringify(answer(i)), change, intercept, onRecord, completed=[], noUsage = false } = {}) {
+function mock({ reply = i=>JSON.stringify(answer(i)), change, intercept, onRecord, completed=[], noUsage = false,usagePolicy } = {}) {
   const calls = [], audit = [];
   let session, turn, message, sequence = 0;
   const client = new OpenAI({
@@ -95,7 +95,7 @@ function mock({ reply = i=>JSON.stringify(answer(i)), change, intercept, onRecor
       throw Error('Unexpected simulated request');
     }
   });
-  const run = createProvider({ client, completed, record: entry => { audit.push(entry); onRecord?.(entry); } });
+  const run = createProvider({ client, completed, usagePolicy,jobId:'example-job',record: entry => { audit.push(entry); onRecord?.(entry); } });
   return { calls, audit, generate:run };
 }
 
@@ -398,6 +398,38 @@ test('missing usage cannot unlock a second session even after read-only checks',
   assert.equal(creates(h).length,1);
   assert.equal(h.calls.filter(c=>c.method==='GET' && c.pathname.endsWith('/turns/turn_1')).length,9);
   assert.equal(h.calls.at(-1).method,'DELETE');
+  noLeaks(h);
+});
+
+test('only a verified threaded receipt can advance on an authorized missing-count reservation',async()=>{
+  const usagePolicy={job:'example-job',mode:'reserve_missing',reservedCents:4};
+  for(const changed of [{job:'other'},{reservedCents:3},{allow:true},{mode:'ignore'}])
+    assert.throws(()=>mock({usagePolicy:{...usagePolicy,...changed}}));
+  const h=mock({usagePolicy,noUsage:true,reply:i=>JSON.stringify(answer(i+1,checks)),completed:['rici'],
+    change:(events,n)=>{
+      if(n===2)events[3].turn.usage=usage;
+    }});
+  await assert.rejects(h.generate(job(1)));
+  assert.equal(creates(h).length,0);
+  const a=await h.generate(job(1,{thread}));
+  assert.deepEqual([a.inputTokens,a.outputTokens,a.consumedCents],[null,null,null]);
+  assert.equal(h.audit.at(-1).event,'deleted');
+  assert.equal((await h.generate(job(2,{thread}))).inputTokens,432);
+  assert.equal(creates(h).length,2);
+  noLeaks(h);
+});
+
+test('partial token reporting never enters the missing-count path',async()=>{
+  const usagePolicy={job:'example-job',mode:'reserve_missing',reservedCents:4};
+  const h=mock({usagePolicy,noUsage:true,reply:i=>JSON.stringify(answer(i,checks)),
+    change:events=>{events[3].turn.usage={input_tokens:123}}});
+  await assert.rejects(h.generate(job(0,{thread})));
+  const receipt=h.audit.find(a=>a.event==='usage');
+  assert.equal(receipt.inputTokens,123);
+  assert.equal(receipt.outputTokens,null);
+  assert.equal(h.audit.at(-1).event,'deleted');
+  await assert.rejects(h.generate(job(1,{thread})));
+  assert.equal(creates(h).length,1);
   noLeaks(h);
 });
 

@@ -4,6 +4,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {ids} from '../private/core.mjs';
 import {coordinate} from '../private/coordinator.mjs';
 import {observe} from '../private/watch.mjs';
+import {workerRpc} from '../private/access.mjs';
 import {render} from '../private/roles.mjs';
 
 const facts={menuItems:24,fulfillment:'pickup',checkout:'hosted',booking:'existing',delivery:false};
@@ -22,6 +23,7 @@ function machine(opts={}){
  let armed,held,receipt;
  if(opts.mail)db.plan={intent:'website_quote',priority:2,cached:!!opts.cache,roles:ids};
  if(opts.thread)db.plan.thread=threadPlan;
+ if(opts.reserveMissing)db.usagePolicy={job:db.id,mode:'reserve_missing',reservedCents:4};
  const log=[];
  const receipts=[];
  const gate=async(op,d)=>{
@@ -68,7 +70,8 @@ function machine(opts={}){
   assert.doesNotMatch(q,/follow-up|add delivery|simulated/);
   return {role,memory:opts.changed===role?{...memory,body:memory.body+'!'}:memory};
  };
- const provider=prefix=>async({role,attemptId,question,memory,observation,prior,thread,receipts:priorReceipts})=>{
+ const provider=(prefix,policy)=>async({role,attemptId,question,memory,observation,prior,thread,receipts:priorReceipts})=>{
+  assert.deepEqual(policy,db.usagePolicy);
   assert.ok(!prefix.includes(role));assert.doesNotMatch(question,/\d/);assert.equal(attemptId,armed);
   if(opts.mail)assert.match(question,/simulated incoming quotation request/);
   if(opts.thread){
@@ -90,6 +93,7 @@ function machine(opts={}){
    if(opts.unchecked===role)delete draft.recall.threadChecked;
   }
   if(opts.noCounts?.includes(role))return {...draft,inputTokens:null,outputTokens:null,consumedCents:null};
+  if(opts.reading?.role===role)return {...draft,...opts.reading};
   return {...draft,inputTokens:role===opts.unknown?null:120,outputTokens:20,consumedCents:null};
  };
  const workflow=async({roles,dispatch})=>{
@@ -108,6 +112,80 @@ function machine(opts={}){
  return {db,log,run:()=>coordinate({job:structuredClone(db),gate,recall,tools,provider,workflow}),end:()=>({held,receipt}),
   simulateClaim:()=>{held=undefined;db.lease=randomUUID()}};
 }
+test('all five reservations survive absent counts and replay without repeating an action',async()=>{
+ const m=machine({mail:true,thread:true,reserveMissing:true,noCounts:ids});
+ assert.equal(await m.run(),'handoff');
+ const lead=structuredClone(m.db.results[0]);
+ assert.equal(await m.run(),'review');
+ assert.deepEqual(m.db.results[0],lead);
+ assert.deepEqual(m.log,['research','browser','computer',...ids]);
+ assert.equal(m.db.reserved,20);
+ assert.equal(m.end().receipt.replayVerified,true);
+ for(const row of m.db.results){
+  assert.equal(row.flagged,true);assert.equal(row.dispatchStop,true);
+  assert.deepEqual(row.usage,{input:null,output:null,consumed:null});
+ }
+});
+test('a reservation policy is scoped to the exact job, amount and owner-selected mode',async()=>{
+ for(const edit of [d=>d.usagePolicy.job=randomUUID(),d=>d.usagePolicy.mode='ignore',d=>d.usagePolicy.reservedCents=5,
+    d=>d.usagePolicy.extra=true,d=>d.usageReview={},d=>d.operationsReview={},d=>delete d.plan.thread]){
+  const m=machine({mail:true,thread:true,reserveMissing:true,noCounts:ids});
+  edit(m.db);
+  assert.equal(await m.run(),'held');
+  assert.deepEqual(m.log,[]);
+ }
+});
+test('metered, partially reported, or unvalidated results cannot use a missing-count exception',async()=>{
+ for(const usage of [{inputTokens:10},{outputTokens:10},{consumedCents:0},{consumedCents:4},
+    {inputTokens:20000,outputTokens:50},{inputTokens:20,outputTokens:15,consumedCents:4}]){
+  const m=machine({mail:true,thread:true,reserveMissing:true,
+   reading:{role:'daniel',inputTokens:null,outputTokens:null,consumedCents:null,...usage}});
+  assert.equal(await m.run(),'handoff');
+  assert.equal(await m.run(),'held');
+  assert.equal(m.db.reserved,8);assert.equal(m.log.at(-1),'daniel');
+ }
+ for(const [extra,role] of [[{incomplete:true},'operations'],[{unchecked:'sales'},'sales']]){
+  const m=machine({mail:true,thread:true,reserveMissing:true,noCounts:ids,...extra});
+  assert.equal(await m.run(),'handoff');
+  assert.equal(await m.run(),'held');
+  assert.equal(m.log.at(-1),role);
+ }
+});
+test('a replay needs the same policy and correct stored receipt for an unmetered coordinator',async()=>{
+ for(const edit of [d=>delete d.usagePolicy,d=>d.results[0].matched=false,d=>d.results[0].usage.input=10,
+   d=>d.results[0].dispatchStop=false,d=>d.results[0].route.reverse()]){
+  const m=machine({mail:true,thread:true,reserveMissing:true,noCounts:ids});
+  assert.equal(await m.run(),'handoff');
+  edit(m.db);assert.equal(await m.run(),'held');
+  assert.equal(m.log.at(-1),'rici');assert.equal(m.db.reserved,4);
+ }
+});
+test('a transient status read can recover once on the same lease',async()=>{
+ for(const op of ['check','thread']){
+  const lease=randomUUID(),calls=[],backoff=[];
+  const db={rpc(name,args){
+   calls.push({...args});
+   return {abortSignal:async()=>{
+    if(calls.length===2)return {data:5};
+    if(op==='thread')throw Object.assign(Error(),{cause:{code:'ECONNRESET'}});
+    return {status:503,error:{}};
+   }};
+  }};
+  const rpc=workerRpc(db,'test',ms=>backoff.push(ms));
+  assert.equal(await rpc(op,lease),5);assert.deepEqual(backoff,[250]);assert.equal(calls.length,2);
+  assert.deepEqual(calls[0],calls[1]);assert.equal(calls[1].p_lease,lease);
+ }
+});
+test('no recovery for writes, tools, policy denials or a second outage',async()=>{
+ for(const op of ['claim','tools','calendar','times','reserve','save','hold','handoff','finish','scan','check','thread']){
+  for(const status of [401,403,503]){
+   let count=0;
+   const db={rpc:()=>({abortSignal:async()=>{count++;return {error:{},status}}})};
+   await assert.rejects(workerRpc(db,'test',()=>{})(op,randomUUID()));
+   assert.equal(count,status===503&&['check','thread'].includes(op)?2:1);
+  }
+ }
+});
 async function usageHold(extra={}){
  // Model a durable fixture with no fourth reservation or attempt.
  const resumed=machine({thread:true,mail:true,unknown:'sales',...extra});

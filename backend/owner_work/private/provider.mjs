@@ -15,6 +15,18 @@ const isId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const completeUsage = usage => count(usage?.input_tokens)>0 && count(usage?.output_tokens)>0 &&
   (usage.total_tokens == null || usage.total_tokens===usage.input_tokens+usage.output_tokens);
+// A partial or malformed usage record must never turn into a missing-count
+// exception. A complete read of this same completed session can fill the gap.
+function captureUsage(state,usage,key='usage'){
+  if(usage==null)return;
+  if(completeUsage(usage)){
+    state[key]=usage;
+  }else if(typeof usage!=='object'||Array.isArray(usage)||usage.input_tokens!=null||
+            usage.output_tokens!=null||usage.total_tokens!=null){
+    state.incomplete=true;
+    state.partial=usage;
+  }
+}
 function verify(condition) {
   if (!condition) throw new Error('Unverified agent response');
 }
@@ -37,7 +49,7 @@ function captureSession(session, state) {
   verify(session.status==='idle');
   const charge=count(session.spend_control.consumed);
   if(charge!==null)state.consumed=Math.max(state.consumed??0,charge);
-  if(completeUsage(session.usage))state.sessionUsage=session.usage;
+  captureUsage(state,session.usage,'sessionUsage');
 }
 function checkTurn(turn, state) {
   verify(turn?.id === state.turn && turn.session_id === state.id && turn.subagent_id === null);
@@ -58,7 +70,7 @@ async function recover(sessions, state, signal) {
   checkTurn(turn, state);
   verify(turn.status === 'completed');
   state.done = true;
-  if (completeUsage(turn.usage)) state.usage = turn.usage;
+  captureUsage(state,turn.usage);
   const page = await sessions.turns.items.list(state.turn, {
     session_id: state.id, order: 'asc', limit: 50
   }, options);
@@ -112,7 +124,8 @@ async function collect(sessions, state, events, signal) {
       verify(!state.done && state.turn && e.turn_id === state.turn && e.turn.status === 'completed');
       checkTurn(e.turn, state);
       state.done = true;
-      state.usage = [e.usage, e.turn.usage].find(completeUsage) ?? null;
+      captureUsage(state,e.turn.usage);
+      captureUsage(state,e.usage);
     }
     if (e.type === 'agent.session.idle' && state.done) {
       captureSession(e.session,state);
@@ -127,7 +140,7 @@ async function collect(sessions, state, events, signal) {
   verify(result.turn_id === state.turn && result.session_id === state.id && result.turn.status === 'completed' &&
     result.messages.length === 1 && result.messages[0].role === 'assistant');
   checkTurn(result.turn, state);
-  if (!completeUsage(state.usage) && completeUsage(result.turn.usage)) state.usage = result.turn.usage;
+  if (!completeUsage(state.usage))captureUsage(state,result.turn.usage);
   return result.output_text;
 }
 
@@ -152,17 +165,19 @@ async function close(sessions, state) {
         if(turn){
           checkTurn(turn,state);
           verify(turn.status==='completed' && !turn.error);
-          if(completeUsage(turn.usage))state.usage=turn.usage;
+          captureUsage(state,turn.usage);
         }
         if(completeUsage(state.usage)||completeUsage(state.sessionUsage))break;
       }
       if(!completeUsage(state.usage))state.usage=state.sessionUsage??null;
     }
+    const reading=state.usage??state.partial;
     const usage = {
-      inputTokens: count(state.usage?.input_tokens), outputTokens: count(state.usage?.output_tokens),
+      inputTokens: count(reading?.input_tokens), outputTokens: count(reading?.output_tokens),
       consumedCents: count(state.consumed)
     };
     await state.log('usage', usage);
+    verify(!state.incomplete||completeUsage(state.usage));
     return usage;
   } finally {
     let deleted = false;
@@ -197,7 +212,7 @@ async function uncertainCreate(sessions, state) {
   if (!resolved) await state.log('unresolved_create');
 }
 
-export function createProvider({ client, record, completed=[] } = {}) {
+export function createProvider({ client, record, completed=[], jobId, usagePolicy } = {}) {
   if (!(client instanceof OpenAI) || !client.beta?.agents?.sessions?.create || typeof record !== 'function') {
     throw new Error('An explicit OpenAI client and private audit callback are required');
   }
@@ -205,6 +220,10 @@ export function createProvider({ client, record, completed=[] } = {}) {
   // The coordinator must load a verified contiguous prefix from its durable
   // receipts before resuming. A completed role cannot run again here.
   verify(Array.isArray(completed) && isDeepStrictEqual(completed,ids.slice(0,completed.length)) && spendLimit===4);
+  const reserveMissing=usagePolicy!==undefined;
+  if(reserveMissing)verify(isId(jobId)&&isDeepStrictEqual(usagePolicy,{
+    job:jobId,mode:'reserve_missing',reservedCents:spendLimit
+  }));
   const attempts = new Set(), sessionIDs = new Set();
   let nextRole=ids[completed.length]??null, route=completed.length?ids.slice(1):null;
   let source=null;
@@ -214,6 +233,7 @@ export function createProvider({ client, record, completed=[] } = {}) {
     const {memory,observation,prior,thread,receipts}=structuredClone({
       memory:request.memory,observation:request.observation,prior:request.prior,thread:request.thread,receipts:request.receipts
     });
+    if(reserveMissing)verify(thread);
     if(source)verify(isDeepStrictEqual(source,{memory,observation,thread}));
     if(role!==nextRole || attempts.has(attemptId))throw Error('Stale or unauthorized recall.');
     const clock = AbortSignal.timeout(timeout);
@@ -277,8 +297,11 @@ export function createProvider({ client, record, completed=[] } = {}) {
     // Only verified, cleaned-up sessions can unlock another reservation. Never
     // issue another model request here. The runner must explicitly dispatch it.
     // As in core.settle(), a missing final charge is distinct from missing token usage.
-    if (draft.flagged===false && draft.recall?.observationsMatch===true && usage.inputTokens && usage.outputTokens && (usage.consumedCents === null || usage.consumedCents < spendLimit)
-        && usage.inputTokens * 2.5 + usage.outputTokens * 5 < spendLimit * 10000) {
+    const covered=reserveMissing&&draft.recall?.threadChecked===true&&
+      isDeepStrictEqual(usage,{inputTokens:null,outputTokens:null,consumedCents:null});
+    const metered=usage.inputTokens&&usage.outputTokens&&(usage.consumedCents===null||usage.consumedCents<spendLimit)
+      &&usage.inputTokens*2.5+usage.outputTokens*5<spendLimit*10000;
+    if (draft.flagged===false && draft.recall?.observationsMatch===true && (metered||covered)) {
       if (role==='rici' && !draft.flagged && validRoute(draft.route)) route=[...draft.route];
       const next=ids.indexOf(role)+1;
       nextRole=route && route[next-1]===ids[next] ? (ids[next] ?? null) : null;

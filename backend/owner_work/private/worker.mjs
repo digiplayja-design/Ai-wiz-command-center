@@ -32,10 +32,10 @@ async function main(){
      }).abortSignal(AbortSignal.timeout(5500));
      if(error)throw Error();
    };
-   const provider=completed=>{
+   const provider=(completed,usagePolicy)=>{
      const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,baseURL:'https://api.openai.com/v1',
       logLevel:'off',maxRetries:0,fetchOptions:{redirect:'error'}});
-     return createProvider({client,record,completed});
+     return createProvider({client,record,completed,usagePolicy,jobId:job.id});
    };
    return await coordinate({job,gate,recall,tools,provider,workflow:runPrivateReview});
  }catch{

@@ -40,6 +40,12 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
   // Preserve the usage hold on its stored result. Never synthesize token counts.
   const accepted=job.usageReview!==undefined;
   const finalOnly=job.operationsReview!==undefined;
+  const reserveMissing=Object.hasOwn(job,'usagePolicy');
+  if(reserveMissing){
+    must(thread&&!accepted&&!finalOnly&&same(job.usagePolicy,{
+      job:job.id,mode:'reserve_missing',reservedCents:price
+    }));
+  }
   const missing=row=>row?.flagged===true&&row.dispatchStop===true&&
     same(row.usage,{input:null,output:null,consumed:null});
   if(accepted){
@@ -55,7 +61,7 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
       same(job.operationsReview,{job:job.id,attempt:prior.attemptId,role:'operations',
         reservedCents:price,novaIfMissing:true}));
   }
-  const reviewed=(i,row)=>missing(row)&&((i===2&&accepted)||(i>=3&&i<=4&&finalOnly));
+  const reviewed=(i,row)=>missing(row)&&(reserveMissing||(i===2&&accepted)||(i>=3&&i<=4&&finalOnly));
   const check=async()=>must(await gate('check')===step);
   let attempt=null;
   const reserve=async()=>{
@@ -134,13 +140,14 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
   must(same(observation.browser,observation.desktop));
   const validStep=(s,i)=>{
     must(s?.role===ids[i]&&s.matched===true&&uuid(s.attemptId)&&s.attempts===1&&!s.approvedAt&&
+      results.slice(0,i).every(r=>r.attemptId!==s.attemptId)&&
       s.question.endsWith(threadQuestion)===Boolean(thread)&&
       s.flagged===s.dispatchStop&&(!s.flagged||i===4||reviewed(i,s))&&s.flagged===!passedUsage(s.usage)&&
       same(byParagraph(s.text),byParagraph(lead.memory.body)));
     if(i===0)must(validRoute(s.route));
   };
   results.forEach(validStep);
-  const generate=provider(results.map(s=>s.role));
+  const generate=provider(results.map(s=>s.role),job.usagePolicy);
   let busy=false;
   async function run(index){
    must(!busy&&index===results.length&&step===index+2&&index<5);
@@ -166,10 +173,11 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
    const flagged=!passedUsage(usage);
    const row={role,attemptId:attempt,attempts:1,question:lookup.question,text:answer.text,feedback:'',matched:true,
     flagged,dispatchStop:flagged,usage,...(index?{}:{route:answer.route})};
-   if(!flagged||index===4)validStep(row,index);
-   stage=flagged?'usage':'receipt';
+   const block=flagged&&!reviewed(index,row);
+   if(!block||index===4)validStep(row,index);
+   stage=block?'usage':'receipt';
    await save(row);
-   must(!flagged||index===4);
+   must(!block||index===4);
    results.push(row);busy=false;
   }
   if(step===2)await run(0);
@@ -189,8 +197,10 @@ export async function coordinate({job,gate,recall,tools,provider,workflow}){
     if(!results[index])await run(index);
     const row=results[index];
     validStep(row,index);
-    if(reviewed(index,row))return {role,stop:false,flagged:false};
-    return {role,stop:row.dispatchStop,flagged:row.flagged,...(index?{}:{route:row.route})};
+    // Temporal controls continuation only. Durable evidence retains the flag,
+    // missing counts and full reservation even on the coordinator handoff.
+    const covered=reviewed(index,row);
+    return {role,stop:row.dispatchStop&&!covered,flagged:row.flagged&&!covered,...(index?{}:{route:row.route})};
   }});
   stage='receipt';
   must(next===5&&step===7&&results.length===5&&proof.completed===5&&proof.maximumAttempts===1&&
