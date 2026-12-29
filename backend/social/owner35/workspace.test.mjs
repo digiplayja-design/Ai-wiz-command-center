@@ -32,7 +32,7 @@ test('Account or session mismatch cannot reach data layer',async()=>{
 test('User confirmation, spending reservations and live session checks precede any Rici call',async()=>{
  let sent=0,held=0;
  const q={task:'Summarize',text:'Synthetic',id:id(),consent:true};
- const send=async(url,opts)=>{sent++;const data=JSON.parse(opts.body);assert.equal(data.model,'gpt-6-luna');assert.equal(data.store,false);return {ok:true,json:async()=>({status:'completed',output:[{content:[{type:'output_text',text:'OK'}]}]})}};
+ const send=async(url,opts)=>{sent++;const data=JSON.parse(opts.body);assert.equal(data.model,'gpt-6-luna');assert.equal(data.max_output_tokens,650);assert.equal(data.store,false);return {ok:true,json:async()=>({status:'completed',output:[{content:[{type:'output_text',text:'OK'}]}]})}};
  const db={rpc:async()=>{held+=5;return{data:{reserved:5,total:held}}}};
  const ask=(data,active=true)=>rici35(db,owner,data,'mock',async()=>active,send);
  await assert.rejects(ask({...q,consent:false}),{social35:400});
