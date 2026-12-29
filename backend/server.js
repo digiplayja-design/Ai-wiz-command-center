@@ -286,6 +286,8 @@ async function korlixSendSupportReport(payload) {
 const port = process.env.PORT || 8787;
 
 app.use(cors());
+import {installStudio341} from './video341/studio.mjs';
+installStudio341(app,express);
 registerEshaPolicyRoutes(app);
 app.use('/api/onboarding/events', express.json({limit: '8kb'}));
 app.use('/api/brain-projection', express.json({limit: '8kb'}));
