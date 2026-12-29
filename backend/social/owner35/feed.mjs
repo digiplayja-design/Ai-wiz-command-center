@@ -31,7 +31,9 @@ function unpack(key,scope){
 export function createIndex({clock=Date.now}={}){
  const versions=new Map();
  function compare(scope,oldRevision,rows,meta){
-   const visibility=digest(meta.hidden_senders);
+   // A scheduled removal can coincide with a new message, leaving a full
+   // window. Reset the visible snapshot on removal even if the cursor advanced.
+   const visibility=digest([meta.hidden_senders,meta.dumped_ids]);
    const now=clock();
    for(const [key,v] of versions)if(v.expires<=now)versions.delete(key);
    const old=versions.get(oldRevision);
@@ -97,7 +99,10 @@ export function createIndex({clock=Date.now}={}){
       {...args,...(before?{before:String(before)}:{})});
    const after=seq(q.after??0),before=seq(q.before??0);
    const head=await read(before);
-   const normalize=data=>[...data.items].sort((a,b)=>seq(a.seq)-seq(b.seq));
+   const normalize=data=>{
+     const removed=new Set(data.dumped_ids??[]);
+     return data.items.filter(row=>!removed.has(row.id)).sort((a,b)=>seq(a.seq)-seq(b.seq));
+   };
    const rows=normalize(head).slice(-50),latest=Number(rows.at(-1)?.seq||0);
    const more=head.items.length>50,meta=pageMeta(head);
    if(before)return {...meta,items:rows,after:latest,more,reset:false,unchanged:false};
@@ -112,7 +117,10 @@ export function createIndex({clock=Date.now}={}){
    let history=rows,extra=more;
    for(let i=0;i<3 && history.length&&extra&&seq(history[0].seq)>after;i++){
       const older=await read(seq(history[0].seq));
-      if(digest(older.hidden_senders)!==digest(head.hidden_senders))return {...result,reset:true};
+      if(digest([older.hidden_senders,older.dumped_ids])!==digest([head.hidden_senders,head.dumped_ids])){
+        // Never replay an earlier window after the authorized scope has changed.
+        return {...result,items:[],after:0,reset:true,revision:''};
+      }
       const items=normalize(older).slice(-50);
       if(!items.length||seq(items.at(-1).seq)>=seq(history[0].seq))break;
       history=[...items,...history];extra=older.items.length>50;

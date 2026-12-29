@@ -51,8 +51,16 @@ export function installSocial35(app,{database:db,authenticate,authorize,avatars,
    function notify(){dirty=true;wake?.()}
    notices.on(key,notify);
    if(incoming)notices.on('receive:'+incoming,notify);
-   const wait=()=>new Promise(done=>{
-     const t=setTimeout(finish,16000);
+   const wait=page=>new Promise(done=>{
+     // Recheck at the server's next automatic message expiry, bounded to keep
+     // a delayed or invalid timestamp from causing a tight polling loop.
+     const origin=Date.parse(page.server_time);
+     let delay=16000;
+     if(Number.isFinite(origin))for(const iso of Object.values(page.dump_schedules??{})){
+        const ms=Date.parse(iso)-origin;
+        if(Number.isFinite(ms)&&ms>0)delay=Math.min(delay,Math.max(250,ms+10));
+     }
+     const t=setTimeout(finish,delay);
      function finish(){clearTimeout(t);signal.removeEventListener('abort',finish);wake=null;done()}
      wake=finish;signal.addEventListener('abort',finish,{once:true});
      if(dirty||signal.aborted)finish();
@@ -77,7 +85,7 @@ export function installSocial35(app,{database:db,authenticate,authorize,avatars,
        const ok=res.write(out?'id: '+page.after+'\nevent: messages\ndata: '+JSON.stringify(out)+'\n\n':': current\n\n');
        if(!ok)return; // Backpressure: reconnect by cursor without retaining buffered media.
        since={...since,after:page.after,revision:page.revision};
-       await wait()
+       await wait(page)
      }while(Date.now()<end&&!signal.aborted)
    }finally{
      notices.removeListener(key,notify);
