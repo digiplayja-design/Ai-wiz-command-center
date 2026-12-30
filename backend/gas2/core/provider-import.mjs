@@ -126,11 +126,12 @@ function providers(env){
   const project=env.KORLIX_GAS2_OPENAI_PROJECT_ID;
   const projectOk=typeof project==='string'&&/^proj_[A-Za-z0-9_-]{1,128}$/.test(project);
   const admin=env.KORLIX_GAS2_OPENAI_ADMIN_KEY;
+  const sessionKey=env.KORLIX_GAS2_ANAM_REPORTS_KEY??env.RICI_AVATAR_BETA_KEY;
   return [
     {name:'openai',scope:'project',hash:projectOk?hash(project):null,project,key:admin,
       ready:projectOk&&secret(admin)&&admin!==env.OPENAI_API_KEY,load:openai},
-    {name:'anam',scope:'live_v2',hash:hash(LABEL),key:env.RICI_AVATAR_BETA_KEY,
-      ready:secret(env.RICI_AVATAR_BETA_KEY)&&!!env.RICI_AVATAR_BETA_ID,load:anam}
+    {name:'anam',scope:'live_v2',hash:hash(LABEL),key:sessionKey,
+      ready:secret(sessionKey)&&!!env.RICI_AVATAR_BETA_ID,load:anam}
   ];
 }
 function groupDays(source,days){
@@ -186,6 +187,9 @@ export function createProviderImports({store,env=process.env,clock=Date.now,requ
   const enabled=env.KORLIX_GAS2_PROVIDER_IMPORTS==='true'&&env.KORLIX_GAS2_MODE==='enforce'&&
     env.KORLIX_GAS2_SETTLEMENTS_ENABLED==='true';
   const sources=providers(env);
+  // A newly connected reporting account can sync without waiting for a
+  // previously scheduled retry. Do not persist any credential or key hash.
+  const access=JSON.stringify([sources.map(s=>[s.hash,s.ready]),!!env.KORLIX_GAS2_ANAM_REPORTS_KEY]);
   let timer,initial;
   async function summary(){
     if(!enabled)return {enabled:false};
@@ -242,7 +246,7 @@ export function createProviderImports({store,env=process.env,clock=Date.now,requ
     const now=clock(),range=windowAt(now),token=randomUUID(),until=now+5*60000;
     const taken=await atomic(store,[LOCK],tx=>{
       const prior=tx.get(LOCK);
-      if(prior?.until>now||prior?.next>now)return false;
+      if(prior?.until>now||(prior?.next>now&&prior.access===access))return false;
       tx.set(LOCK,{token,until});
       return true;
     });
@@ -266,7 +270,7 @@ export function createProviderImports({store,env=process.env,clock=Date.now,requ
     return atomic(store,[LOCK],tx=>{
       const lease=tx.get(LOCK);
       if(lease?.token!==token||lease.until<=clock())return {state:'lease_expired'};
-      tx.set(LOCK,{next});
+      tx.set(LOCK,{next,access});
       return {state:'processed',next:iso(next)};
     });
   }
