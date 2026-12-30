@@ -1,3 +1,10 @@
+import {registerHubPacks} from './gas2/core/hub-packs.mjs';
+import {settlementBridge} from './gas2/core/settlements.mjs';
+import {registerGas2} from './gas2/gateway.mjs';
+import {createGasLive} from './gas2/live/gas_live.mjs';
+import {registerLiveV2Only,member40Allowed as memberConsultAllowed} from './voice/live40/live40.mjs';
+import {createLive40MemberAvatar} from './voice/live40/member_avatar.mjs';
+import {validLiveId} from './voice/gpt_live.mjs';
 import {registerElroyVoice,linkStore,dialPractice} from "./elroy_voice.mjs";
 import {ELROY_LIVE_MODEL,connectElroyLive} from "./elroy_live.mjs";
 import { fileURLToPath } from "node:url";
@@ -368,6 +375,64 @@ const supabaseAdmin =
       })
     : null;
 
+const gas15Isolated=process.env.KORLIX_GAS2_COMPAT_MODE==='live_v2_only' &&
+  ['enforce','shadow'].includes(process.env.KORLIX_GAS2_MODE);
+if(gas15Isolated){
+const gas15User=async req=>{
+  const user=await requireUser(req);
+  if(!user?.id||user.is_anonymous===true)throw Object.assign(Error('Sign in required'),{statusCode:401});
+  return user;
+};
+const gas15Owner=async actor=>{
+  const result=await supabaseAdmin.rpc('korlix_gas2_owner_enabled',{p_actor:actor});
+  return !result.error&&result.data===true;
+};
+const gasEvidence15 = settlementBridge({database:supabaseAdmin,getGas:()=>gas2});
+const gas2 = registerGas2(app,{
+  beforeWallet:gasEvidence15.beforeWallet,recordProviderRef:gasEvidence15.recordProviderRef,
+  database:supabaseAdmin,requireUser:gas15User,profile:getOrCreateProfile,checkOwner:gas15Owner,
+  developer:user=>hasUnlimitedAccess(user)===true,
+  memberConference:{
+    allowed:memberConsultAllowed, model:CHAT_MODELS.luna,
+    ready:()=>korlixLiveConvoEnabledV1()&&Boolean(process.env.OPENAI_API_KEY),
+    reply:payload=>new OpenAI({apiKey:process.env.OPENAI_API_KEY,maxRetries:0,timeout:30000}).responses.create(payload),
+  },
+  signingKey:supabaseServiceRoleKey,modelVisible:model=>modelCatalogAccess[model]==='visible',
+});
+const gas15Packs=registerHubPacks(app,{gas:gas2,requireUser:gas15User,profile:getOrCreateProfile,
+  database:supabaseAdmin,getAppleConfig:()=>korlixAppleBuild130Config()});
+gasEvidence15.start();
+const gasLive = createGasLive({
+  gas2,database:supabaseAdmin,apiKey:()=>process.env.OPENAI_API_KEY,closeLive,
+});
+registerLiveV2Only(app,{
+  gasLive,database:supabaseAdmin,signingKey:process.env.KORLIX_GAS2_KEY,requireUser:gas15User,
+  profile:getOrCreateProfile,apiKey:()=>korlixLiveConvoEnvStringV1('OPENAI_API_KEY'),
+  available:model=>korlixLiveConvoEnabledV1() && modelCatalogAccess[model]==='visible' &&
+    modelCatalogAccess[model===LIVE_MODEL?CHAT_MODELS.luna:CHAT_MODELS.sol]==='visible',
+  economyReasoningModel:CHAT_MODELS.luna,reasoningModel:CHAT_MODELS.sol,
+  safety:korlixLiveConvoSafetyIdentifierV1,pronounce:riciRealtimeInstructions,
+  validId:validLiveId,closeLive,memberAvatar:createLive40MemberAvatar,
+});
+// Read-only startup checks. No generation, purchase or synthetic user.
+setTimeout(async()=>{
+  try{
+    const [result,ownerDenied,rateChecks,leases]=await Promise.all([
+      supabaseAdmin.rpc('korlix_gas2_read',{p_space:'enforce',p_keys:['policy']}),
+      gas15Owner(null),gas15Packs?.checkCatalog(),
+      supabaseAdmin.from('korlix_gas_live_leases').select('revision').limit(1)
+    ]);
+    const rules=result.data?.policy?.v?.policies??[];
+    const active=rules.filter(p=>p.scope==='feature'&&!p.paused).length;
+    const good=!result.error&&!leases.error&&!ownerDenied&&rules.some(p=>p.scope==='global'&&!p.paused);
+    const economy=[LIVE_MODEL,CHAT_MODELS.luna].every(m=>modelCatalogAccess[m]==='visible');
+    const premium=['gpt-live-1.2',CHAT_MODELS.sol].every(m=>modelCatalogAccess[m]==='visible');
+    console.info('GAS2-readiness',JSON.stringify({database:good,active,mode:gas2.mode(),
+      compat:gas2.liveV2Only,live:korlixLiveConvoEnabledV1()&&process.env.KORLIX_LIVE40_MEMBERS_ENABLED==='true',
+      economy,premium,play:rateChecks??[],evidence:process.env.KORLIX_GAS2_SETTLEMENTS_ENABLED==='true'}));
+  }catch{console.warn('GAS2-readiness unavailable');}
+},15000).unref();
+}
 const ownerMemory = openOwnerMemory(supabaseAdmin);
 registerAutoEmailMailboxRoutes(app,{requireUser,database:supabaseAdmin});
 const automatedSupport = createAutomatedSupportRuntime({app,requireUser,database:supabaseAdmin});
@@ -13416,7 +13481,7 @@ const k135zHttpServer = app.listen(port, () => {
   process.once('SIGTERM', () => receiptBackupRuntime.stop());
   process.once('SIGINT', () => receiptBackupRuntime.stop());
   const models = [...new Set([...Object.values(CHAT_MODELS), imageSettings().model,
-    korlixLiveConvoModelV1(), LIVE_MODEL, ELROY_LIVE_MODEL, 'gpt-transcribe'])];
+    korlixLiveConvoModelV1(), LIVE_MODEL, ELROY_LIVE_MODEL, 'gpt-transcribe', ...(gas15Isolated && process.env.KORLIX_LIVE40_MEMBERS_ENABLED==='true'?['gpt-live-1.2']:[])])];
   const refreshCatalog = async () => {
     const result = await chatQuality.probeCatalogAccess({models, apiKey:process.env.OPENAI_API_KEY});
     modelCatalogAccess = result;
