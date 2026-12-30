@@ -16,13 +16,15 @@ export function parseApple(input,products,period){
   const column=(...names)=>{
     const i=head.findIndex(h=>names.includes(h));requireValid(i>=0);return i;
   };
-  const sku=column('vendor identifier','isrc / isbn','isrc/isbn'),q=column('quantity'),
+  const vendor=head.indexOf('vendor identifier'),isrc=head.findIndex(h=>/^isrc\s*\/\s*isbn$/.test(h));
+  requireValid(vendor>=0||isrc>=0);
+  const q=column('quantity'),
     value=column('extended partner share'),currency=column('partner share currency'),type=column('sale or return');
   let netMicros=0,units=0,returns=0,unconverted=0;
   for(const line of lines){
     if(!line.trim())continue;
     const fields=split(line);
-    if(!products.has(fields[sku]))continue;
+    if(!products.has(fields[vendor]||fields[isrc]))continue;
     requireValid(fields.length>=Math.max(q,value,currency,type)+1);
     if(fields[currency]!=='USD'){unconverted++;continue;}
     const count=Number(fields[q]),amount=fields[value],reversal=fields[type]==='R';
@@ -43,20 +45,24 @@ async function appleReport(env,request,now){
   if(!products.size)return {state:'pending_products',months:[]};
   if(![kid,iss,privateKey,vendor].every(Boolean))return {state:'missing_access',months:[]};
   const iat=Math.floor(now/1000);
-  const content=enc({alg:'ES256',kid,typ:'JWT'})+'.'+enc({iss,iat,exp:iat+300,aud:'appstoreconnect-v1',
-    scope:['GET /v1/financeReports']});
-  const jwt=content+'.'+sign('sha256',Buffer.from(content),{key:privateKey.replace(/\\n/g,'\n'),
-    dsaEncoding:'ieee-p1363'}).toString('base64url');
+  requireValid(/^\d+$/.test(vendor));
   const months=[],stamp=new Date(now);
   for(let m=1;m<=2;m++){
     const period=new Date(Date.UTC(stamp.getUTCFullYear(),stamp.getUTCMonth()-m,1)).toISOString().slice(0,7);
     const url=new URL('https://api.appstoreconnect.apple.com/v1/financeReports');
     for(const [field,v] of Object.entries({reportDate:period,regionCode:'ZZ',vendorNumber:vendor,reportType:'FINANCIAL'}))
       url.searchParams.set('filter['+field+']',v);
+    // Apple checks the query filters when authorizing a scoped token.
+    // Bind each short-lived token to just this vendor, period and report.
+    const scope=['GET '+url.pathname+decodeURIComponent(url.search)];
+    const content=enc({alg:'ES256',kid,typ:'JWT'})+'.'+enc({iss,iat,exp:iat+300,aud:'appstoreconnect-v1',scope});
+    const jwt=content+'.'+sign('sha256',Buffer.from(content),{key:privateKey.replace(/\\n/g,'\n'),
+      dsaEncoding:'ieee-p1363'}).toString('base64url');
     const r=await request(url.href,{headers:{Accept:'application/a-gzip',Authorization:'Bearer '+jwt},
       redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000)});
     if(r.status===404)continue;
-    if([401,403].includes(r.status))return {state:'access_denied',months:[]};
+    if([401,403].includes(r.status))return {state:'access_denied',httpStatus:r.status,months:[]};
+    if(!r.ok)return {state:'review',httpStatus:r.status,months:[]};
     requireValid(r.ok&&!r.redirected&&Number(r.headers.get('content-length')||0)<=MAX);
     const chunks=[];let n=0;
     for await(const part of r.body){n+=part.byteLength;requireValid(n<=MAX);chunks.push(part);}
