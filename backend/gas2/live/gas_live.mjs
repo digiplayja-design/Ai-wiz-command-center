@@ -34,11 +34,14 @@ const seconds=(start,end,cap)=>start==null?0:Math.min(cap,Math.max(0,Math.ceil((
 const counters=['responseCount','inputTokens','outputTokens','totalTokens','inputAudioTokens',
   'outputAudioTokens','imageTokens','transcriptionTokens'];
 const idle=90000;
+// Only new member leases use the first accepted connect as their clock.
+// Repeated connects cannot move it. Previously issued leases retain their cap.
+const callEnd=b=>(b.connectedWindow ? b.connected : b.attached)+b.cap*1000;
 function deadline(b) {
   if (b.final!=null) return b.final;
   if (!b.provider) return b.reserved+65000;
-  const hard=b.attached+b.cap*1000;
-  if (b.connected==null) return Math.min(hard,b.attached+36000);
+  if (b.connected==null) return b.attached+(b.connectedWindow?36000:Math.min(36000,b.cap*1000));
+  const hard=callEnd(b);
   // Legacy video sends only connect/pulse/end. Its pulses prove liveness,
   // not speaking activity. Never infer silence from absent text or tokens.
   return Math.min(hard,b.seen+((b.owner||b.member)?24000:b.video?22000:36000),
@@ -158,7 +161,7 @@ export function createGasLive({
     try {
       if(!valid(gas.maxSeconds)||!gas.id||gas.maxSeconds>cap)fail(429);
       r.maxSeconds=Math.min(cap,gas.maxSeconds);
-      const b={owner,member,strictOwner,video:!!r.video,extension:!!r.extension,unlimited:!!r.unlimited,
+      const b={owner,member,strictOwner,connectedWindow:member,video:!!r.video,extension:!!r.extension,unlimited:!!r.unlimited,
         gas:gas.id,cap:r.maxSeconds,responses:member?null:r.maxResponses,reserved:clock(),counts:{},
         limits:{monthlySeconds:limits?.monthlySeconds,monthlyTokens:limits?.monthlyTokens,
           maxSessionSeconds:limits?.maxSessionSeconds,maxResponses:limits?.maxResponses}};
@@ -323,7 +326,7 @@ export function createGasLive({
         let saved;
         try {
           const started=clock();
-          const cap=Math.min(duration,gas.maxSeconds,Math.floor((b.attached+b.cap*1000-started)/1000));
+          const cap=Math.min(duration,gas.maxSeconds,Math.floor((callEnd(b)-started)/1000));
           if(!gas.id||!valid(cap)||started>=row.due_ms)fail(409);
           b.camera={id:gas.id,held:started,cap};
           b.activity=started;
@@ -336,8 +339,8 @@ export function createGasLive({
       }
       if(advanced && action==='camera_connect') {
         if(!b.camera)fail(409);
-        if (b.camera.start==null && b.camera.cap*1000>Math.max(0,b.attached+b.cap*1000-now)) {
-          b.camera.cap=Math.floor((b.attached+b.cap*1000-now)/1000);
+        if (b.camera.start==null && b.camera.cap*1000>Math.max(0,callEnd(b)-now)) {
+          b.camera.cap=Math.floor((callEnd(b)-now)/1000);
           if(!valid(b.camera.cap))fail(409);
         }
         // A failed local preview, page decode or track replacement never
@@ -368,7 +371,7 @@ export function createGasLive({
           return {closed:true,usage,...(member?final:{})};
         }
         return {closed:false,seconds:elapsed,usage,...readings(gas,cam,b.cameraUsage),
-          secondsLeft:Math.ceil((b.attached+b.cap*1000-now)/1000)};
+          secondsLeft:Math.ceil((callEnd(b)-now)/1000)};
       } catch (err){await abort(user,sessionId).catch(()=>{});throw err;}
     }
     fail(409);

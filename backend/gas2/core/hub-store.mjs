@@ -34,6 +34,9 @@ function appleFacts(row,account,product,token){
 }
 
 function playFacts(row,account,product){
+  // A delayed store approval can race the purchase callback. Withhold
+  // both consumption and credit and let the original receipt retry.
+  if(row?.purchaseStateContext?.purchaseState==='PENDING')unavailable();
   const items=row?.productLineItem;
   const item=Array.isArray(items)&&items.length===1?items[0]:null;
   const offer=item?.productOfferDetails;
@@ -123,7 +126,9 @@ export function createHubStore({getAppleConfig,env=process.env,googleAuth,clock=
     if(source==='apple')return;
     const receiptHash=hash(token);
     const prior=pending.get(receiptHash);
-    if(!prior||prior.product!==product||prior.expires<=clock())reject();
+    // Consumption requires a fresh local verification even when two workers race.
+    if(!prior||prior.expires<=clock())reject(503);
+    if(prior.product!==product)reject();
     pending.delete(receiptHash);
     const latest=playFacts(await readPlay(token),prior.account,product);
     if(latest.orderHash!==prior.orderHash)reject();

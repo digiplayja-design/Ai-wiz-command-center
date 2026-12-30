@@ -84,7 +84,7 @@ function sign(d, uid, sid, value) {
 }
 function issue(d, uid, r) {
   const claims = [r.video ? 'video' : r.unlimited ? 'unlimited' : 'audio',
-    r.maxSeconds,r.maxResponses,d.now(),!!r.metered,!!r.extension,r.voiceMode==="economy"];
+    r.maxSeconds,r.maxResponses,d.now(),!!r.metered,!!r.extension,r.voiceMode==="economy",!!r.workspace,!!r.member];
   const value = Buffer.from(JSON.stringify(claims)).toString('base64url');
   return value+'.'+sign(d,uid,r.sessionId,value);
 }
@@ -93,10 +93,10 @@ function verify(d, uid, sid, receipt) {
       !/^[\w-]{10,128}\.[\w-]{43}$/.test(receipt)) fail(403);
   const [value, mac] = receipt.split('.');
   if (!timingSafeEqual(Buffer.from(mac), Buffer.from(sign(d,uid,sid,value)))) fail(403);
-  const [type, maxSeconds, maxResponses, start, metered, extension, economy] = JSON.parse(Buffer.from(value,'base64url'));
+  const [type, maxSeconds, maxResponses, start, metered, extension, economy, workspace, connectedWindow] = JSON.parse(Buffer.from(value,'base64url'));
   const elapsed = Math.max(0,Math.floor((d.now()-start)/1000));
   if (elapsed > maxSeconds + 900) fail(403);
-  return {type,maxSeconds,maxResponses,elapsed,metered,extension,economy};
+  return {type,maxSeconds,maxResponses,elapsed,metered,extension,economy,workspace,connectedWindow};
 }
 
 async function connect(d, opts, apiKey, safetyIdentifier) {
@@ -165,13 +165,15 @@ export function registerLiveV2Only(app,deps) {
 }
 // Appended to the Live40 module only when the GAS integration is staged.
 // Never fall back to owner, pilot or Classic reservations for this audience.
-function memberClient(req) {
+const ownerAppOrigin='http://127.0.0.1:46127';
+const fromWorkspace=req=>req.get('Origin')===ownerAppOrigin||req.get('X-Korlix-Owner-Workspace')==='1';
+function memberClient(req,env) {
   const source=req.get('Origin');
   if(source===undefined)return /^Bearer [^\s]+$/i.test(req.get('Authorization')||'');
-  return origins.has(source);
+  return origins.has(source)||(source===ownerAppOrigin&&env.KORLIX_GAS2_MOBILE_OWNER_ORIGIN===ownerAppOrigin);
 }
 export function member40Allowed(req,user,env=process.env) {
-  return memberClient(req)&&uuid(user?.id)&&env.KORLIX_LIVE40_MEMBERS_ENABLED==='true';
+  return memberClient(req,env)&&uuid(user?.id)&&env.KORLIX_LIVE40_MEMBERS_ENABLED==='true';
 }
 const memberErrors={
   ...messages,
@@ -185,7 +187,8 @@ function memberError(res,error) {
   if(res.headersSent||res.destroyed)return;
   if(error?.statusCode===402&&error.quote){
     const {token,feature,units,maxCredits,includedCredits,available,expiresAt,voiceMode,reserveCredits}=error.quote;
-    return res.status(402).json({quote:{token,feature,units,maxCredits,includedCredits,available,expiresAt,voiceMode,reserveCredits}});
+    return res.status(402).json({quote:{token,feature,units,maxCredits,includedCredits,available,expiresAt,voiceMode,reserveCredits,
+      ...(error.quote.includedOnly===true?{includedOnly:true}:{})}});
   }
   const code=Object.hasOwn(memberErrors,error?.statusCode)?Number(error.statusCode):503;
   return res.status(code).json({error:memberErrors[code]});
@@ -200,10 +203,12 @@ function registerMember40(app,parent) {
     app.post('/api/live-convo/v2/'+path,async(req,res)=>{
       res.set('Cache-Control','private, no-store');
       try {
-        if(!memberClient(req))fail(403);
+        if(!memberClient(req,d.env))fail(403);
         if(!req.is('application/json')||Object.keys(req.query||{}).length)fail(400);
         const user=await d.requireUser(req);
         if(!uuid(user?.id))fail(401);
+        // Meter checks the signed audience after authenticating the receipt.
+        if(path!=='meter'&&fromWorkspace(req)&&await d.checkOwner?.(user.id)!==true)fail(403);
         // Keep the cleanup endpoint reachable after a feature pause. Its
         // account-bound receipt cannot authorize an offer or another call.
         if(path!=='meter'&&!available(req,user))fail(403);
@@ -239,7 +244,7 @@ function registerMember40(app,parent) {
     // Classic monthly usage and reply counts never shorten approved GAS
     // calls. The explicit request and server-quoted duration still apply.
     if(video&&(!d.memberAvatar||!d.env.RICI_AVATAR_BETA_KEY||!d.env.RICI_AVATAR_BETA_ID))fail();
-    const r={sessionId:randomUUID(),userId:user.id,member:true,extension:true,video,
+    const r={sessionId:randomUUID(),userId:user.id,member:true,extension:true,workspace:fromWorkspace(req),video,
       maxSeconds:durationSeconds,maxResponses:null,voiceMode,reserveCredits};
     let aborted=false,delivered=false,finished=false,live,attached=false;
     const check=()=>{if(aborted||req.aborted||res.destroyed||!ready(req,user,economy))fail();};
@@ -278,11 +283,15 @@ function registerMember40(app,parent) {
       await d.gasLive.attach(user.id,r.sessionId,live.id);
       attached=true;
       check();
+      // Recheck after provider setup. Revocation during setup must release
+      // the reservation and close the attached transport without delivery.
+      if(r.workspace&&await d.checkOwner?.(user.id)!==true)fail(403);
+      check();
       const receipt=issue(d,user.id,r);
       if(r.gasReference)res.set('X-Korlix-Gas-Reference',r.gasReference);
       delivered=true;
       return res.json({sdp:live.sdp,sessionId:r.sessionId,receipt,cameraAvailable:live.cameraAvailable,
-        ...(video?{avatarToken}:{}),metered:true,extension:true,maxSeconds:r.maxSeconds,maxResponses:null,voiceMode,reserveCredits});
+        ...(video?{avatarToken}:{}),metered:true,extension:true,connectedWindow:true,maxSeconds:r.maxSeconds,maxResponses:null,voiceMode,reserveCredits});
     }catch(error){
       await cleanup();
       throw error;
@@ -296,9 +305,12 @@ function registerMember40(app,parent) {
     if(!claims.metered||!claims.extension||!['audio','video'].includes(claims.type))fail(403);
     const video=claims.type==='video';
     let forced=body.ended||data.action==='pause'||!ready(req,user,claims.economy)||
-      claims.elapsed>=claims.maxSeconds;
+      claims.elapsed>=claims.maxSeconds+(claims.connectedWindow?36:0);
     let reviewing=false;
     try {
+      // The signed workspace claim survives a missing header or a switch
+      // of origin. Even after revocation a bound receipt can settle once.
+      if(!forced&&(claims.workspace||fromWorkspace(req))&&await d.checkOwner?.(user.id)!==true)forced=true;
       if(!forced){
         const profile=await d.profile(user);
         if(!current(profile,user)||!available(req,user))forced=true;

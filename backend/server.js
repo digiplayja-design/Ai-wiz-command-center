@@ -423,7 +423,7 @@ const gasLive = createGasLive({
   gas2,database:supabaseAdmin,apiKey:()=>process.env.OPENAI_API_KEY,closeLive,
 });
 registerLiveV2Only(app,{
-  gasLive,database:supabaseAdmin,signingKey:process.env.KORLIX_GAS2_KEY,requireUser:gas15User,
+  gasLive,checkOwner:gas15Owner,database:supabaseAdmin,signingKey:process.env.KORLIX_GAS2_KEY,requireUser:gas15User,
   profile:getOrCreateProfile,apiKey:()=>korlixLiveConvoEnvStringV1('OPENAI_API_KEY'),
   available:model=>korlixLiveConvoEnabledV1() && modelCatalogAccess[model]==='visible' &&
     modelCatalogAccess[model===LIVE_MODEL?CHAT_MODELS.luna:CHAT_MODELS.sol]==='visible',

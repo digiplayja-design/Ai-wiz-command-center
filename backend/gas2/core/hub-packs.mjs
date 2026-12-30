@@ -68,7 +68,32 @@ export function registerHubPacks(app,{gas,requireUser,profile,database,getAppleC
       }
     });
   }
-  endpoint('catalog',async()=>({version:2,currency:'USD',packs:catalog,rates,
+  // A known pricing outage pauses new offers only. Always accept retries
+  // for existing receipts. Never use store health as proof of a purchase.
+  // Keep this short pause consistent across instances and restarts. Only a
+  // verified store response can mark the platform as priced or unpriced.
+  const healthKey=source=>'checkout-health:'+source;
+  const pricingHealth=async(source,ok)=>{
+    const key=healthKey(source);
+    await atomic(store,[key],tx=>{
+      const until=tx.get(key)?.until??0;
+      if(!ok||until>clock())tx.set(key,{until:ok?0:clock()+300000});
+    });
+  };
+  const checkoutReady=async()=>{
+    const state=margin?await store.read(['apple','google'].map(healthKey)):{};
+    const available=source=>catalog.some(p=>p.source===source)&&
+      !(state[healthKey(source)]?.v?.until>clock());
+    let apple=available('apple');
+    if(apple&&getAppleConfig){
+      try{
+        const c=await getAppleConfig();
+        apple=!!(c?.productionConfigured&&c.productionClient&&c.productionVerifier);
+      }catch{apple=false;}
+    }
+    return {apple,google:available('google')};
+  };
+  endpoint('catalog',async()=>({version:2,currency:'USD',packs:catalog,rates,checkoutReady:await checkoutReady(),
     basicStarterCredits:config.starterCredits??0,priceSource:'store'}));
   endpoint('verify',async(user,body)=>{
     if(!body||typeof body!=='object'||Object.keys(body).sort().join(',')!=='product,source,token')
@@ -98,7 +123,10 @@ export function registerHubPacks(app,{gas,requireUser,profile,database,getAppleC
     // Keep an unpriced purchase recoverable on the device. Never consume it
     // or grant unusable credits when financial access is temporarily missing.
     let estimate=margin?provisional(basis,pack.usdCents):null;
-    if(margin&&!(estimate>0)&&!claim?.credited)stop('store_unavailable',503);
+    if(margin&&!claim?.credited){
+      await pricingHealth(source,estimate>0);
+      if(!(estimate>0))stop('store_unavailable',503);
+    }
     if(margin&&claim?.credited)estimate=null;
     if(source==='google'&&!consumed)await verifier.consume({source,product,token});
     // A consumed token without a matching claim is eligible for ledger replay

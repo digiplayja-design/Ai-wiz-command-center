@@ -259,6 +259,23 @@ function pricing(cfg,owner,actor,feature,units,opts) {
   if(opts.background)scopes['background:*']=rate.total;
   return {rate,scopes};
 }
+// One credit can pay for a minute of sharing OR a teammate reply.
+// Keep the more expensive alternative available in each shared budget.
+// No funds are held for extras until the caller separately approves them.
+function extrasBudget(cfg,reserve) {
+  const result={};
+  if(!reserve)return result;
+  for(const feature of ['camera','conference']){
+    if(!cfg.cards?.[feature]?.approved)continue;
+    const rate=tariff({feature,units:1},cfg.cards);
+    const costs={total:rate.total,...rate.providerMicros};
+    for(const [name,unit] of Object.entries(costs)){
+      const amount=(BigInt(unit)*BigInt(ONE)*BigInt(reserve)+BigInt(rate.ticks-1))/BigInt(rate.ticks);
+      result[name]=Math.max(result[name]??0,ensureInt(Number(amount)));
+    }
+  }
+  return result;
+}
 export function ledger(cfg) {
   const {store,secret,now=Date.now}=cfg;
   const pilot=cfg.marginPilot===true;
@@ -468,6 +485,9 @@ export function ledger(cfg) {
     const reserve=input.reserveCredits??0;
     if(!okInt(reserve,1000)||reserve&&(!flexible||feature==='camera'))stop('invalid_reserve',400);
     const extra=reserve*ONE;
+    const budget=extrasBudget(cfg,reserve);
+    const forExtras=name=>name.startsWith('feature:')?0:
+      name.startsWith('provider:')?(budget[name.slice(9)]??0):(budget.total??0);
     if(!okInt(units,86400)||!units)stop('invalid_item',400);
     // Price one second before sizing a member call so a lower configured
     // maximum can bound the quote instead of disabling this feature.
@@ -490,7 +510,9 @@ export function ledger(cfg) {
       // A member with a small balance can buy a shorter call. Initial
       // quotes consider whole affordable seconds and personal ceilings.
       // Approval must bind exactly those seconds even if a top-up arrives.
-      let quantity=units;
+      let quantity=units,includedOnly=false;
+      if(pilot&&input.member&&tx.get(marginKey(feature))?.until>now())
+        stop('margin',423,{detail:'verified_emergency'});
       if(flexible){
         if(ticket){
           if(!okInt(ticket.seconds,units)||!ticket.seconds)stop('quote_changed');
@@ -510,9 +532,23 @@ export function ledger(cfg) {
             const held=tx.get('active:'+name,{held:0}).held;
             const dayLeft=money(policy.dailyUsd)-tx.get('spent:'+day+':'+name,0)-held;
             const monthLeft=money(policy.monthlyUsd)-tx.get('spent:'+month+':'+name,0)-held;
-            quantity=Math.min(quantity,Math.floor(Math.min(dayLeft,monthLeft)/base.scopes[name]));
+            quantity=Math.min(quantity,Math.floor((Math.min(dayLeft,monthLeft)-forExtras(name))/base.scopes[name]));
           }
           if(quantity<1)stop('limit',429);
+          // A mixed quote can miss the floor even when either part works
+          // separately. Only a fresh quote can switch to included time.
+          // The normal signed approval binds seconds and a zero paid limit.
+          const free=Math.floor(includedOf(w)/base.rate.ticks);
+          if(pilot&&feature!=='camera'&&free>0&&quantity>free){
+            const proposed=pricing(cfg,u,user,feature,quantity,input).rate;
+            const preview=take(structuredClone(w),proposed.amount,feature,true);
+            try{pilotAdmission(tx,all,proposed,preview,now());}
+            catch(err){
+              if(err.code!=='margin'||!['below_target','warning','below_minimum','emergency','missing_basis'].includes(err.detail))throw err;
+              quantity=free;
+              includedOnly=true;
+            }
+          }
         }
       }
       const {rate,scopes}=quantity===base.rate.units?base:pricing(cfg,u,user,feature,quantity,input);
@@ -540,8 +576,8 @@ export function ledger(cfg) {
         }
         if(p.paused)stop('paused',423);
         const active=tx.get('active:'+s,{count:0,held:0});
-        if(active.count>=p.concurrent||active.held+scopes[s]+tx.get('spent:'+day+':'+s,0)>money(p.dailyUsd)
-           ||active.held+scopes[s]+tx.get('spent:'+month+':'+s,0)>money(p.monthlyUsd))
+        if(active.count>=p.concurrent||active.held+scopes[s]+forExtras(s)+tx.get('spent:'+day+':'+s,0)>money(p.dailyUsd)
+           ||active.held+scopes[s]+forExtras(s)+tx.get('spent:'+month+':'+s,0)>money(p.monthlyUsd))
           stop('limit',429);
       }
       const guards=all.company??defaults;
@@ -563,6 +599,7 @@ export function ledger(cfg) {
         const token=signature({hash,key:validKey(key)?key:randomUUID(),until,version:all.version,max:price,
           ...(flexible?{seconds:quantity}:{})});
         const quote={token,feature,units:quantity,unit:rate.unit,maxCredits:price/ONE,includedCredits:(rate.amount-price)/ONE,
+          ...(includedOnly?{includedOnly:true}:{}),
           ...(flexible?{reserveCredits:reserve,voiceMode:feature==='voice'?'economy':'premium'}:{}),
           available:(remaining-includedOf(w))/ONE,expiresAt:new Date(until).toISOString()};
         stop(price>remaining-includedOf(w)?'insufficient_gas':'approval_required',402,{quote});

@@ -70,6 +70,9 @@ export function registerGas2(app,{database,requireUser,profile,developer,env=pro
   const mode=()=>state;
   const mobile='http://127.0.0.1:46127';
   const ownerOrigin=value=>origins.has(value)||(env.KORLIX_GAS2_MOBILE_OWNER_ORIGIN===mobile&&value===mobile);
+  const workspace=req=>req.get('Origin')===mobile||req.get('X-Korlix-Owner-Workspace')==='1';
+  const authorizedWorkspace=async(req,user)=>ownerOrigin(req.get('Origin'))&&id.test(user.id)&&
+    await checkOwner?.(user.id)===true;
   const live=state==='enforce';
   const store=override||dbStore(database,state==='shadow'?'shadow':'enforce');
   const config=safeParse(env.KORLIX_GAS2_CONFIG);
@@ -105,6 +108,7 @@ export function registerGas2(app,{database,requireUser,profile,developer,env=pro
         if(!book||!req.is('application/json'))stop('disabled',403);
         const user=await requireUser(req);
         if(!user?.id)stop('unauthorized',401);
+        if(!owner&&workspace(req)&&!await authorizedWorkspace(req,user))stop('access',403);
         if(owner && (!id.test(user.id)||!ownerOrigin(req.get('Origin'))||
            (checkOwner?await checkOwner(user.id)!==true:
              !id.test(env.KORLIX_GAS2_OWNER_ID||'')||env.KORLIX_GAS2_OWNER_ID!==user.id)))stop('access',403);
@@ -154,6 +158,7 @@ export function registerGas2(app,{database,requireUser,profile,developer,env=pro
       const user=await requireUser(req);
       if(!id.test(user?.id||''))stop('unauthorized',401);
       if(memberConference.allowed(req,user,env)!==true)stop('access',403);
+      if(workspace(req)&&!await authorizedWorkspace(req,user))stop('access',403);
       const {agent,request}=consultInput(req.body);
       const model=memberConference.model;
       if(!model||!modelVisible(model)||!memberConference.ready()||
