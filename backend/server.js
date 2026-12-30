@@ -1,3 +1,5 @@
+import {dbStore as financeStore16} from './gas2/core/store.mjs';
+import {financeService as createFinance16} from './gas2/core/finance.mjs';
 import {registerHubPacks} from './gas2/core/hub-packs.mjs';
 import {settlementBridge} from './gas2/core/settlements.mjs';
 import {registerGas2} from './gas2/gateway.mjs';
@@ -388,7 +390,9 @@ const gas15Owner=async actor=>{
   return !result.error&&result.data===true;
 };
 const gasEvidence15 = settlementBridge({database:supabaseAdmin,getGas:()=>gas2});
+const finance16 = createFinance16({store:financeStore16(supabaseAdmin),getGas:()=>gas2,getPacks:()=>gas15Packs});
 const gas2 = registerGas2(app,{
+  financeSummary:()=>finance16.summary(),
   beforeWallet:gasEvidence15.beforeWallet,recordProviderRef:gasEvidence15.recordProviderRef,
   database:supabaseAdmin,requireUser:gas15User,profile:getOrCreateProfile,checkOwner:gas15Owner,
   developer:user=>hasUnlimitedAccess(user)===true,
@@ -402,6 +406,19 @@ const gas2 = registerGas2(app,{
 const gas15Packs=registerHubPacks(app,{gas:gas2,requireUser:gas15User,profile:getOrCreateProfile,
   database:supabaseAdmin,getAppleConfig:()=>korlixAppleBuild130Config()});
 gasEvidence15.start();
+finance16.start();
+if(process.env.KORLIX_GAS2_MARGIN_PILOT==='true'){
+  setTimeout(async()=>{
+    try{
+      const [{providers,apple},cfg,options]=await Promise.all([finance16.summary(),financeStore16(supabaseAdmin).read(['policy']),
+        korlixAppleBuild130Config().catch(()=>null)]);
+      console.info('GAS2-finance-ready',JSON.stringify({floor:cfg.policy?.v?.company?.marginPct,
+        review:!!cfg.policy?.v?.company,active:gas2.liveV2Only&&gas2.mode()==='enforce',playOrders:!!gas15Packs?.orders,
+        appleVerifier:!!options?.productionConfigured,appleReports:apple?.state,imports:providers?.enabled,
+        openai:providers?.openai?.state,anam:providers?.anam?.state}));
+    }catch{console.warn('GAS2-finance-ready unavailable');}
+  },55000).unref();
+}
 const gasLive = createGasLive({
   gas2,database:supabaseAdmin,apiKey:()=>process.env.OPENAI_API_KEY,closeLive,
 });

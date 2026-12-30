@@ -1,8 +1,9 @@
 import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
-import {atomic} from './store.mjs';
+import {atomic,rows} from './store.mjs';
 import {ONE,USD,stop,initial,policy,tariff,okInt,ensureInt,validId,validUser} from './catalog.mjs';
 
 import {defaults,settings,companyKeys,requireMargin,checkCompany,stopped,recordAdmission,recordAgent,recordHealth} from './company.mjs';
+import {marginBand,marginKey,pilotAdmission,pilotMargins} from './company.mjs';
 
 const money=usd=>Math.round(usd*USD);
 const parts=['included','starter','voice','purchased'];
@@ -107,8 +108,9 @@ function compactLots(w) {
 }
 function allocatePaid(w,held,name,amount){
   const basis=name+'Basis';
+  const priority=lot=>lot.net!==null?0:okInt(lot.provisionalMicros)?1:2;
   const lots=(w.lots??[]).filter(x=>x.bucket===name&&x.free>0)
-    .sort((a,b)=>Number(a.net===null)-Number(b.net===null));
+    .sort((a,b)=>priority(a)-priority(b));
   const pooled=ensureInt(w[name]-lots.reduce((sum,x)=>sum+x.free,0));
   const debit=Math.min(pooled,amount);
   held[basis]=debit?proportional(w[basis],debit,pooled):0;
@@ -121,8 +123,12 @@ function allocatePaid(w,held,name,amount){
     lot.held+=ticks;
     rest-=ticks;
     (held.lots??=[]).push({ref:lot.ref,bucket:name,ticks});
-    if(lot.net===null)held.pendingBasis=true;
-    else held.knownFloor=ensureInt((held.knownFloor??0)+proportional(lot.net,ticks,lot.total));
+    if(lot.net===null){
+      held.pendingBasis=true;
+      if(okInt(lot.provisionalMicros)){
+        held.provisionalBasis=ensureInt((held.provisionalBasis??0)+proportional(lot.provisionalMicros,ticks,lot.total));
+      }else held.missingBasis=true;
+    }else held.knownFloor=ensureInt((held.knownFloor??0)+proportional(lot.net,ticks,lot.total));
   }
   if(rest)stop('invalid_amount',400);
 }
@@ -213,15 +219,17 @@ export async function projectProceeds(store,runs) {
     for(const [ref,row] of Object.entries(batch))receipts.set(ref,row.v);
   }
   for(const run of pending){
-    let amount=run.knownRevenue;
+    let amount=run.knownRevenue,verified=true;
     for(const {ref,start,end} of run.pendingProceeds){
       const receipt=receipts.get(ref);
-      if(!okInt(receipt?.netMicros)||!okInt(receipt.ticks)||!receipt.ticks||
+      const net=receipt?.netMicros??receipt?.provisionalMicros;
+      if(!okInt(receipt?.netMicros))verified=false;
+      if(!okInt(net)||!okInt(receipt.ticks)||!receipt.ticks||
           !okInt(start)||!okInt(end,receipt.ticks)||end<=start){amount=null;break;}
-      amount=ensureInt(amount+(proportional(receipt.netMicros,end,receipt.ticks)-
-        proportional(receipt.netMicros,start,receipt.ticks)));
+      amount=ensureInt(amount+(proportional(net,end,receipt.ticks)-proportional(net,start,receipt.ticks)));
     }
-    run.revenue=amount;
+    run.revenue=verified?amount:null;
+    run.projectedRevenue=amount;
   }
 }
 function checkPolicy(all,s,defaultUser,w){
@@ -253,6 +261,7 @@ function pricing(cfg,owner,actor,feature,units,opts) {
 }
 export function ledger(cfg) {
   const {store,secret,now=Date.now}=cfg;
+  const pilot=cfg.marginPilot===true;
   if(!store||!secret||secret.length<24)stop('ledger_unavailable',503);
   const time=()=>new Date(now()).toISOString();
   const digest=(...args)=>createHmac('sha256',secret).update(JSON.stringify(args)).digest('hex');
@@ -292,24 +301,53 @@ export function ledger(cfg) {
   }
   async function configureCompany(input,actor) {
     const next=settings(input?.settings);
+    if(pilot&&((next.marginPct??0)<pilotMargins.minimumPct||
+      Object.values(next.featureMargins).some(x=>x<pilotMargins.minimumPct)))stop('invalid_company',400);
     return atomic(store,['policy'],tx=>{
       const all=tx.get('policy',initial());
       if(input.version!==all.version)stop('settings_changed');
       all.company=next;
+      delete all.marginOverride;
       all.version++;
       tx.set('policy',all);
       event(tx,'company',who(actor),{settings:next,version:all.version});
       return all;
     });
   }
+  // Called only by the gateway after checking owner identity and origin.
+  // The exception is single-feature, bounded and cannot bypass the emergency stop.
+  async function overrideMargin(input,actor){
+    if(!pilot)stop('disabled',403);
+    const {feature,minutes,version,confirm}=input??{};
+    if(!validId(feature)||!Object.hasOwn(cfg.cards,feature)||!cfg.cards[feature]?.approved||
+       !okInt(minutes,60)||!okInt(version)||confirm!==true||
+       Object.keys(input).sort().join(',')!=='confirm,feature,minutes,version')stop('invalid_override',400);
+    const owner=who(actor);
+    return atomic(store,['policy'],tx=>{
+      const all=tx.get('policy',initial());
+      if(version!==all.version)stop('settings_changed');
+      if(!minutes&&all.marginOverride?.feature!==feature)stop('invalid_override',400);
+      const rule=all.company??defaults;
+      if(minutes&&Math.max(rule.marginPct??0,rule.featureMargins[feature]??0)>pilotMargins.minimumPct)
+        stop('invalid_override',400);
+      const override=minutes?{feature,minimumPct:pilotMargins.emergencyPct,until:now()+minutes*60000}:null;
+      const previous=all.marginOverride??null;
+      all.marginOverride=override;
+      all.version++;
+      tx.set('policy',all);
+      event(tx,'margin_override',owner,{version:all.version,feature,previous,override});
+      return {version:all.version,override};
+    });
+  }
   // Service boundary only. The authenticated store verifier binds the buyer,
   // app and product, and the server catalog supplies the pack size. A store
   // lookup cannot assert net proceeds. Only settled evidence supplies money.
   async function grant({user,receipt,product,seconds,netMicros,voiceOnly,verified,
-      storeVerified=false,consumed,orderHash=null}) {
+      storeVerified=false,consumed,orderHash=null,provisionalMicros=null,existingOnly=false}) {
     const u=who(user),key=walletKey(u);
     if(verified!==true||!validKey(receipt)||!validId(product)||!okInt(seconds,360000)||!seconds||
-      typeof voiceOnly!=='boolean'||typeof storeVerified!=='boolean'||
+      typeof voiceOnly!=='boolean'||typeof storeVerified!=='boolean'||typeof existingOnly!=='boolean'||
+      (provisionalMicros!==null&&(!storeVerified||!okInt(provisionalMicros,100000000000)))||
       (orderHash!==null&&(typeof orderHash!=='string'||!orderDigest.test(orderHash)))||
       (storeVerified?netMicros!==null||typeof consumed!=='boolean'||!storeDigest.test(receipt)||
         /(?:^|[._-])brain(?:[._-]|$)/i.test(product):
@@ -321,7 +359,7 @@ export function ledger(cfg) {
     const identity=digest('grantTerms',u,product,ticks,voiceOnly);
     return atomic(store,[key,ref,...(order?[order]:[])],tx=>{
       const prior=tx.get(ref);
-      if(!prior&&consumed)stop('invalid_receipt',409);
+      if(!prior&&(consumed||existingOnly))stop('invalid_receipt',409);
       if(order){
         const linked=tx.get(order);
         if((linked&&linked.ref!==ref)||(prior?.order&&prior.order!==order))stop('receipt_conflict');
@@ -338,6 +376,21 @@ export function ledger(cfg) {
         if(prior.identity!==identity||
            (!storeVerified&&prior.netMicros!==null&&prior.netMicros!==netMicros))stop('receipt_conflict');
         const finalize=!storeVerified&&prior.netMicros===null;
+        const estimate=storeVerified&&provisionalMicros!==null&&prior.netMicros===null;
+        if(estimate&&prior.provisionalMicros!=null&&prior.provisionalMicros!==provisionalMicros)
+          stop('receipt_conflict');
+        const backfill=estimate&&prior.provisionalMicros==null;
+        if(backfill){
+          const w=tx.get(key);
+          if(!w)stop('invalid_receipt',409);
+          const lot=w.lots?.find(x=>x.ref===ref);
+          if(lot){
+            if(lot.net!==null||lot.total!==ticks)stop('receipt_conflict');
+            lot.provisionalMicros=provisionalMicros;
+            tx.set(key,w);
+          }
+          prior.provisionalMicros=provisionalMicros;
+        }
         if(finalize){
           const w=tx.get(key);
           if(!w)stop('invalid_receipt',409);
@@ -352,22 +405,25 @@ export function ledger(cfg) {
           // still resolve against this receipt using their stored intervals.
           prior.netMicros=netMicros;
           prior.hash=hash;
+          if(pilot&&prior.provisionalMicros!=null&&prior.provisionalMicros!==netMicros)
+            event(tx,'margin_notice',null,{detail:'store_variance',product,
+              deltaMicros:netMicros-prior.provisionalMicros});
           event(tx,'proceeds',u,{product,netMicros});
         }
-        if(finalize||(order&&!prior.order))tx.set(ref,{...prior,order:prior.order??order});
+        if(finalize||backfill||(order&&!prior.order))tx.set(ref,{...prior,order:prior.order??order});
         return false;
       }
       const w=tx.get(key,account(u)),bucket=voiceOnly?'voice':'purchased';
       if(storeVerified){
         w.lots??=[];
         if(w.lots.length>=maxLots)stop('pending_capacity',503);
-        w.lots.push({ref,bucket,total:ticks,held:0,free:ticks,net:null});
+        w.lots.push({ref,bucket,total:ticks,held:0,free:ticks,net:null,provisionalMicros});
       }else w[bucket+'Basis']=ensureInt(w[bucket+'Basis']+netMicros);
       w[bucket]=ensureInt(w[bucket]+ticks);
       w.capacity=total(w)+w.held;w.notices=[];
       if(!voiceOnly)resetMemberThresholds(w);
       bump(w);
-      tx.set(key,w);tx.set(ref,{hash,identity,ticks,netMicros,order});
+      tx.set(key,w);tx.set(ref,{hash,identity,ticks,netMicros,order,provisionalMicros});
       event(tx,'purchase',u,{ticks,product,netMicros,voiceOnly});
       return true;
     });
@@ -424,6 +480,7 @@ export function ledger(cfg) {
     const dkey='gas:'+u+':'+day,mkey='gas:'+u+':'+month;
     const names=Object.keys(base.scopes);
     const keys=[wk,rk,dupe,'policy',dkey,mkey,...profileKeys(names,day),...companyKeys(base.rate,agent,u)];
+    if(pilot)keys.push(marginKey(feature));
     const included=ensureInt(input.planGrant||0);
     const defaultUser=fallbackBudget('user',u,cfg.defaultUser);
     return atomic(store,keys,tx=>{
@@ -489,11 +546,15 @@ export function ledger(cfg) {
       }
       const guards=all.company??defaults;
       checkCompany(tx,guards,{id,rate,day,agent},now());
-      if(price && remaining>=rate.amount && (guards.featureMargins[feature]??guards.marginPct)!==null) {
+      let marginCheck;
+      if(price&&remaining>=rate.amount&&(pilot||(guards.featureMargins[feature]??guards.marginPct)!==null)){
         const preview=take(structuredClone(w),rate.amount,feature,input.member);
-        if(preview.pendingBasis)stop('margin',423);
-        preview.purchasedBasis=ensureInt(preview.purchasedBasis+(preview.knownFloor??0));
-        requireMargin(guards,rate,preview);
+        if(pilot)marginCheck=pilotAdmission(tx,all,rate,preview,now());
+        else {
+          if(preview.pendingBasis)stop('margin',423);
+          preview.purchasedBasis=ensureInt(preview.purchasedBasis+(preview.knownFloor??0));
+          requireMargin(guards,rate,preview);
+        }
       }
       // Signed quote binds an operation, user, exact request, rate, policy
       // version and maximum debit. Replays never dispatch a second job.
@@ -521,6 +582,11 @@ export function ledger(cfg) {
         expires:now()+Math.max(15*60000,(input.duration||0)*1000+120000),allocation,
         paid:price,dupe,background,member:!!input.member,trackHold:true,reported:0,cost:null,
         used:0,revenue:allocation.pendingBasis?null:0};
+      if(marginCheck){
+        run.marginCheck=marginCheck;
+        if(['warning','below_minimum'].includes(marginCheck.band))event(tx,'margin_notice',null,
+          {ref:id,feature,detail:'projected_'+marginCheck.band,override:marginCheck.override});
+      }
       for(const s of names){
         const k='active:'+s,active=tx.get(k,{count:0,held:0});
         active.count++;active.held+=scopes[s];tx.set(k,active);
@@ -534,6 +600,11 @@ export function ledger(cfg) {
   }
   async function reserve(input) {
     try{return await admission(input);}catch(e){
+      if(pilot&&e.code==='margin'){
+        await atomic(store,['policy'],tx=>event(tx,'alert',null,
+          {kind:'margin',ref:input.feature,detail:e.detail})).catch(()=>{});
+        throw e;
+      }
       const alert={margin:'margin',agent_limit:'agent_limit',duplicate:'duplicate',paused:'paused',unpriced:'unpriced',limit:'limit',limit_not_set:'limit'};
       if(Object.hasOwn(alert,e.code))await flag(who(input.user),alert[e.code],e.ref).catch(()=>{});
       throw e;
@@ -546,6 +617,46 @@ export function ledger(cfg) {
     return r;
   }
   const jobKey=(u,jobId)=>'job:'+digest('job',u,jobId);
+  // Only a closed, fully matched paid reservation can change its feature's
+  // emergency state. Forecasts never trigger a pause for unrelated buyers.
+  function reviewVerified(tx,r,revenue){
+    if(!pilot||r.marginReviewed||!r.marginCheck||!r.used||!okInt(revenue)||!okInt(r.cost))return;
+    const {feature,id:ref}=r;
+    const band=marginBand(revenue,r.cost);
+    r.marginReviewed={revenue,cost:r.cost,band,at:time()};
+    if(r.cost>r.rate.total)event(tx,'margin_notice',null,
+      {feature,ref,detail:'provider_overrun',deltaMicros:r.cost-r.rate.total});
+    if(['warning','below_minimum','emergency'].includes(band))
+      event(tx,'margin_notice',null,{feature,ref,detail:'verified_'+band});
+    if(band==='emergency'){
+      const until=now()+86400000;
+      tx.set(marginKey(feature),{feature,until,ref});
+      event(tx,'alert',null,{kind:'margin',ref,feature,detail:'verified_emergency',until});
+    }
+  }
+  // Daily recovery for late proceeds. Net and actual evidence are immutable.
+  // Mark each reservation once, even if two workers scan the same minute.
+  async function reviewMargins(){
+    if(!pilot)return {reviewed:0,pending:0};
+    const waiting=(await rows(store,{prefix:'run:'})).filter(r=>
+      r.marginCheck&&!r.marginReviewed&&r.used&&okInt(r.cost)&&!opened(r));
+    await projectProceeds(store,waiting);
+    let reviewed=0,pending=0;
+    for(const record of waiting){
+      if(!okInt(record.revenue)){pending++;continue;}
+      const k=rkey(record.id);
+      const saved=await atomic(store,[k,marginKey(record.feature)],tx=>{
+        const r=tx.get(k);
+        if(!r||r.marginReviewed||opened(r)||r.cost!==record.cost) return false;
+        reviewVerified(tx,r,record.revenue);
+        if(!r.marginReviewed)return false;
+        tx.set(k,r);
+        return true;
+      });
+      if(saved)reviewed++;
+    }
+    return {reviewed,pending};
+  }
   async function finish({id,user,outcome,units,jobId,costs,outageProvider}) {
     const previous=await load(id,user);
     const {feature,user:u}=previous;
@@ -555,7 +666,7 @@ export function ledger(cfg) {
     if(jobId!=null && (typeof jobId!=='string'||!jobId||jobId.length>512))stop('invalid_job',400);
     const jk=jobId?jobKey(u,jobId):null;
     return atomic(store,[wk,rk,previous.dupe,dk,mk,...profileKeys(names,today),'policy',
-      ...companyKeys(previous.rate,previous.agent),...(jk?[jk]:[])],tx=>{
+      ...companyKeys(previous.rate,previous.agent),...(pilot?[marginKey(feature)]:[]),...(jk?[jk]:[])],tx=>{
       const r=tx.get(rk),w=tx.get(wk);
       // A cleanup worker has no current tier evidence. Expire old credit
       // now and let the next verified profile read supply the new allowance.
@@ -589,6 +700,7 @@ export function ledger(cfg) {
       if(costs && Object.keys(costs).sort().join('|')===Object.keys(r.rate.providerMicros).sort().join('|')
         &&Object.values(costs).every(n=>okInt(n,USD*1000000)))actual=costs;
       r.actual=actual;r.cost=actual?values(actual):null;
+      reviewVerified(tx,r,r.revenue);
       if(!actual)event(tx,'alert',u,{kind:'unknown',ref:id});
       if(!success)event(tx,'alert',u,{kind:outcome==='expired'?'expired':'failure',ref:id});
       for(const s of names) {
@@ -661,7 +773,9 @@ export function ledger(cfg) {
        !Object.values(costs).every(n=>okInt(n,USD*1000000)))stop('invalid_evidence',400);
     const audit='cost:'+digest('invoice',receipt);
     const day=run.ended.slice(0,10), names=Object.keys(run.scopes);
-    return atomic(store,[rkey(id),audit,'policy',...companyKeys(run.rate,run.agent),...profileKeys(names,day)],tx=>{
+    if(pilot&&run.pendingProceeds)await projectProceeds(store,[run]);
+    return atomic(store,[rkey(id),audit,'policy',...companyKeys(run.rate,run.agent),...profileKeys(names,day),
+      ...(pilot?[marginKey(run.feature)]:[])],tx=>{
       if(tx.get(audit) && tx.get(audit).id!==id)stop('receipt_conflict');
       const r=tx.get(rkey(id));
       if(r.actual){
@@ -669,6 +783,7 @@ export function ledger(cfg) {
         stop('already_reconciled');
       }
       r.actual=costs;r.cost=values(costs);
+      reviewVerified(tx,r,run.revenue);
       for(const s of names) {
         const amount=s.startsWith('provider:')?costs[s.slice(9)]:r.cost;
         for(const period of [day,day.slice(0,7)]) {
@@ -689,5 +804,5 @@ export function ledger(cfg) {
     await projectProceeds(store,[r]);
     return r;
   }
-  return {configure,configureCompany,reserve,reconcile,grant,activate,personal,finish,completeJob,liveUsage,who,digest,load:snapshot,flag};
+  return {configure,configureCompany,overrideMargin,reviewMargins,reserve,reconcile,grant,activate,personal,finish,completeJob,liveUsage,who,digest,load:snapshot,flag};
 }

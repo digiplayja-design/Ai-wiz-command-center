@@ -1,5 +1,6 @@
 // Server only. The caller authenticates the buyer and allowlists each SKU.
 // Neither this verifier nor the app determines the amount to credit.
+import {assessOrder} from './store-proceeds.mjs';
 import {createHash} from 'node:crypto';
 import {stop,validId} from './catalog.mjs';
 
@@ -70,6 +71,11 @@ export function createHubStore({getAppleConfig,env=process.env,googleAuth,clock=
   }
   const readPlay=token=>playRequest('productsv2/tokens/'+encodeURIComponent(token));
 
+  async function readNet(item){
+    if(!opaque(item.orderId,1,256)||!/^GPA\.[a-zA-Z0-9._-]+$/.test(item.orderId))reject();
+    const base='https://androidpublisher.googleapis.com/androidpublisher/v3/applications/'+HUB+'/orders/';
+    return assessOrder(await playRequest(encodeURIComponent(item.orderId),'GET',base),item);
+  }
   async function verify({userId,source,product,token}={}){
     input(source,product,token);
     if(!uuid(userId))reject(400);
@@ -84,12 +90,24 @@ export function createHubStore({getAppleConfig,env=process.env,googleAuth,clock=
         if(typeof result?.signedTransactionInfo!=='string'||!result.signedTransactionInfo)throw Error();
         decoded=await config.productionVerifier.verifyAndDecodeTransaction(result.signedTransactionInfo);
       }catch{unavailable();}
-      return appleFacts(decoded,owner,product,token);
+      const facts=appleFacts(decoded,owner,product,token);
+      if(env.KORLIX_GAS2_MARGIN_PILOT==='true'&&decoded.currency==='USD'&&
+          Number.isSafeInteger(decoded.price)&&decoded.price>=0&&decoded.price<=100000000){
+        facts.basis={grossMicros:decoded.price*1000};
+      }
+      return facts;
     }
     // Exactly the account binding used by backend/google_play/core.mjs.
     const account=hash('korlix:google-play:'+owner);
-    const facts=playFacts(await readPlay(token),account,product);
+    const offer=await readPlay(token);
+    const facts=playFacts(offer,account,product);
     const receiptHash=hash(token);
+    if(env.KORLIX_GAS2_MARGIN_PILOT==='true'&&offer.orderId){
+      const orderId=offer.orderId;
+      try{facts.basis=await readNet({product,receiptHash,orderId});}
+      catch(err){if(err.code!=='store_unavailable')throw err;}
+      facts.orderId=orderId;
+    }
     pending.delete(receiptHash);
     if(!facts.consumed){
       if(pending.size>=1024)pending.delete(pending.keys().next().value);
@@ -132,5 +150,5 @@ export function createHubStore({getAppleConfig,env=process.env,googleAuth,clock=
       return matches?'matched':'check_price';
     }catch{return 'unavailable';}
   }
-  return {verify,consume,checkOffer};
+  return {verify,consume,checkOffer,readNet};
 }

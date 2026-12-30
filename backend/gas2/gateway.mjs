@@ -59,7 +59,7 @@ const device=req=>String(req?.headers?.['x-korlix-device-id']||'').slice(0,200);
 const ignored=()=>{};
 const authApi='/api/gas2/';
 export function registerGas2(app,{database,requireUser,profile,developer,env=process.env,
-  store:override,clock=Date.now,signingKey,modelVisible=()=>false,memberConference,beforeWallet,recordProviderRef,checkOwner}) {
+  store:override,clock=Date.now,signingKey,modelVisible=()=>false,memberConference,beforeWallet,recordProviderRef,checkOwner,financeSummary}) {
   // This is a server-side deployment boundary. Request headers, browser
   // origins, user tiers and body fields cannot enable or disable it.
   const selection=env.KORLIX_GAS2_COMPAT_MODE||'';
@@ -74,8 +74,9 @@ export function registerGas2(app,{database,requireUser,profile,developer,env=pro
   const store=override||dbStore(database,state==='shadow'?'shadow':'enforce');
   const config=safeParse(env.KORLIX_GAS2_CONFIG);
   const cards=config.cards||{};
+  const marginPilot=liveV2Only&&live&&env.KORLIX_GAS2_MARGIN_PILOT==='true';
   const book=state==='off'?null:ledger({store,secret:env.KORLIX_GAS2_KEY||signingKey,
-    now:clock,developer,cards,defaultUser:config.defaultUser});
+    now:clock,developer,cards,marginPilot,defaultUser:config.defaultUser});
   const grantFor=async (user,initialize=true)=>{
     const p=await profile(user);
     if(!p || p.id!==user.id || p.is_disabled)stop('access',403);
@@ -113,15 +114,26 @@ export function registerGas2(app,{database,requireUser,profile,developer,env=pro
       }catch(e){return fail(res,e);}
     });
   }
-  endpoint('overview',true,()=>overview(store,state,clock()));
+  const report=async()=>{
+    const data=await overview(store,state,clock(),marginPilot);
+    if(marginPilot&&financeSummary){
+      try{data.company.finance=await financeSummary();}
+      catch{data.company.finance={state:'unavailable'};}
+    }
+    return data;
+  };
+  endpoint('overview',true,report);
   endpoint('monitor',true,()=>monitor(store,state,clock()));
   endpoint('company',true,async(user,data)=>{
-    await book.configureCompany(data,user);
-    return overview(store,state,clock());
+    if(marginPilot&&Object.hasOwn(data,'override')){
+      if(!data.override||Object.keys(data).sort().join(',')!=='override,version')stop('invalid_company',400);
+      await book.overrideMargin({...data.override,version:data.version},user);
+    }else await book.configureCompany(data,user);
+    return report();
   });
   endpoint('policy',true,async(user,data)=>{
     await book.configure(data,user);
-    return overview(store,state,clock());
+    return report();
   });
   const summary=async user=>({mode:state,...await wallet(store,book.who(user),await grantFor(user),clock())});
   endpoint('wallet',false,async user=>{
@@ -286,6 +298,7 @@ export function registerGas2(app,{database,requireUser,profile,developer,env=pro
   // adjustments, or provider evidence. The calling adapter must validate the
   // purchase before it asks to post a receipt, including revocations.
   return Object.freeze({mode,liveV2Only,model,middleware,run,openLive,recordProviderRef,
+    reviewMargins:()=>marginPilot?book.reviewMargins():Promise.resolve(),
     liveUsage:args=>live&&book&&args.id?book.liveUsage(args):Promise.resolve({closed:false,warnings:[]}),
     postVerifiedPurchase:record=>{if(!live)stop('disabled',403);return book.grant(record);},
     confirmProviderResult:record=>{if(!live)stop('disabled',403);return book.finish(record);},

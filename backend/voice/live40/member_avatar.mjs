@@ -29,7 +29,7 @@ async function mintRiciAvatar({maxSeconds,env=process.env,request=fetch,performa
       redirect: 'manual',
       signal: AbortSignal.timeout(10000),
       headers: {Authorization: 'Bearer ' + env.RICI_AVATAR_BETA_KEY, 'Content-Type': 'application/json'},
-      body: JSON.stringify({personaConfig: config})
+      body: JSON.stringify({personaConfig: config,clientLabel:'korlix-ai-gas-v2',maxSessions:1})
     });
     if (!result.ok) throw unavailable();
     const {sessionToken} = await result.json();

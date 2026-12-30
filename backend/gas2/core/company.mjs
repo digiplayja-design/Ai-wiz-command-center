@@ -6,6 +6,34 @@ export const defaults = Object.freeze({
   marginPct:null,featureMargins:Object.freeze({}),agentDailyUsd:null,
   burstCalls:20,spikeUsd:null,outageFailures:3,cooldownSeconds:120
 });
+export const pilotMargins=Object.freeze({targetPct:50,warningPct:40,minimumPct:30,emergencyPct:20});
+// Keep exact boundary decisions independent of display rounding.
+export function marginBand(revenue,cost){
+  if(!okInt(revenue)||!okInt(cost))return 'pending';
+  if(!revenue)return cost?'emergency':'no_revenue';
+  const below=pct=>BigInt(cost)*100n>BigInt(revenue)*BigInt(100-pct);
+  if(below(pilotMargins.emergencyPct))return 'emergency';
+  if(below(pilotMargins.minimumPct))return 'below_minimum';
+  if(below(pilotMargins.warningPct))return 'warning';
+  if(below(pilotMargins.targetPct))return 'below_target';
+  return 'on_target';
+}
+export const marginKey=feature=>'margin-stop:'+feature;
+export function pilotAdmission(tx,all,rate,preview,now){
+  const s=all.company??defaults;
+  const override=all.marginOverride;
+  const floor=Math.max(pilotMargins.minimumPct,s.featureMargins[rate.feature]??0,s.marginPct??0);
+  const allowed=floor===pilotMargins.minimumPct&&override?.feature===rate.feature&&override.until>now;
+  const minimumPct=allowed?pilotMargins.emergencyPct:floor;
+  const basis=ensureInt(preview.purchasedBasis+preview.voiceBasis+(preview.knownFloor??0)+
+    (preview.provisionalBasis??0));
+  if(tx.get(marginKey(rate.feature))?.until>now)stop('margin',423,{detail:'verified_emergency'});
+  if(preview.missingBasis||!basis)stop('margin',423,{detail:'missing_basis'});
+  const band=marginBand(basis,rate.total);
+  if(BigInt(rate.total)*100n>BigInt(basis)*BigInt(100-minimumPct))
+    stop('margin',423,{detail:band});
+  return {basis,provisional:!!preview.pendingBasis,band,minimumPct,override:allowed};
+}
 const micros=n=>Math.round(n*USD);
 const money=n=>n===null||Number.isFinite(n)&&n>=0.01&&n<=1000000&&Number(n.toFixed(2))===n;
 const percent=n=>okInt(n,100);

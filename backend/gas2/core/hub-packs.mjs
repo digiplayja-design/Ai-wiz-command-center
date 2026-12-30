@@ -1,3 +1,4 @@
+import {provisional,trackOrders} from './store-proceeds.mjs';
 import {createHmac} from 'node:crypto';
 import {dbStore,atomic} from './store.mjs';
 import {stop,ONE,validId} from './catalog.mjs';
@@ -14,6 +15,8 @@ export function registerHubPacks(app,{gas,requireUser,profile,database,getAppleC
   const enabled=gas.liveV2Only&&gas.mode()==='enforce'&&
     env.KORLIX_GAS2_SETTLEMENTS_ENABLED==='true'&&env.KORLIX_GAS2_HUB_PURCHASES==='true';
   if(!enabled)return;
+  const margin=env.KORLIX_GAS2_MARGIN_PILOT==='true';
+  const orders=margin?trackOrders({store,gas,verifier,env,clock}):null;
   const secret=env.KORLIX_GAS2_KEY;
   if(!secret||secret.length<32)throw Error('A dedicated GAS ledger key is required');
   const products=JSON.parse(env.KORLIX_GAS2_PRODUCTS||'{}');
@@ -74,7 +77,7 @@ export function registerHubPacks(app,{gas,requireUser,profile,database,getAppleC
     const pack=catalog.find(p=>p.source===source&&p.product===product);
     if(!pack||typeof token!=='string'||!token.length||token.length>4096)stop('invalid_receipt',400);
     await checkRate(user);
-    const {receiptHash,orderHash,consumed}=await verifier.verify({userId:user.id,source,product,token});
+    const {receiptHash,orderHash,consumed,orderId,basis={}}=await verifier.verify({userId:user.id,source,product,token});
     if(!validDigest(receiptHash)||orderHash!==null&&!validDigest(orderHash)||typeof consumed!=='boolean')
       stop('invalid_receipt',409);
     const receipt=source+':'+receiptHash;
@@ -92,12 +95,20 @@ export function registerHubPacks(app,{gas,requireUser,profile,database,getAppleC
       if(!prior&&!consumed)tx.set(key,{owner,orderHash,credited:false});
       return prior;
     });
+    // Keep an unpriced purchase recoverable on the device. Never consume it
+    // or grant unusable credits when financial access is temporarily missing.
+    let estimate=margin?provisional(basis,pack.usdCents):null;
+    if(margin&&!(estimate>0)&&!claim?.credited)stop('store_unavailable',503);
+    if(margin&&claim?.credited)estimate=null;
     if(source==='google'&&!consumed)await verifier.consume({source,product,token});
     // A consumed token without a matching claim is eligible for ledger replay
     // only. A durable pre-consumption claim already matched this purchase.
     const added=await gas.postVerifiedPurchase({user:{id:user.id},verified:true,storeVerified:true,
       receipt,product,seconds:pack.credits*60,voiceOnly:false,netMicros:null,orderHash:orderHash??claim?.orderHash??null,
+      provisionalMicros:estimate,
       consumed:consumed&&!claim});
+    if(orders&&source==='google'&&orderId)
+      await orders.track({userId:user.id,product,orderId,receiptHash,seconds:pack.credits*60,usdCents:pack.usdCents},basis);
     if(!claim?.credited)await atomic(store,[key],tx=>{
       const prior=tx.get(key);
       matches(prior);
@@ -105,6 +116,6 @@ export function registerHubPacks(app,{gas,requireUser,profile,database,getAppleC
     });
     return {verified:true,product,credits:pack.credits,creditedNow:added===true,finishTransaction:source==='apple'};
   });
-  return {checkCatalog:()=>Promise.all(catalog.filter(p=>p.source==='google')
+  return {orders,checkCatalog:()=>Promise.all(catalog.filter(p=>p.source==='google')
     .map(p=>verifier.checkOffer(p.product,p.usdCents)))};
 }
