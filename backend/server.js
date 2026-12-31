@@ -1,3 +1,5 @@
+import {registerPlayback} from './guides/playback.mjs';
+import {publishOnce as publishGuide177} from './guides/publish.mjs';
 import {dbStore as financeStore16} from './gas2/core/store.mjs';
 import {financeService as createFinance16} from './gas2/core/finance.mjs';
 import {registerHubPacks} from './gas2/core/hub-packs.mjs';
@@ -377,6 +379,7 @@ const supabaseAdmin =
       })
     : null;
 
+registerPlayback(app,{database:supabaseAdmin,requireUser});
 const gas15Isolated=process.env.KORLIX_GAS2_COMPAT_MODE==='live_v2_only' &&
   ['enforce','shadow'].includes(process.env.KORLIX_GAS2_MODE);
 if(gas15Isolated){
@@ -403,6 +406,13 @@ const gas2 = registerGas2(app,{
   },
   signingKey:supabaseServiceRoleKey,modelVisible:model=>modelCatalogAccess[model]==='visible',
 });
+if(gas2.mode()==='enforce' && process.env.OPENAI_API_KEY){
+  setTimeout(()=>publishGuide177({database:supabaseAdmin,gas:gas2,secret:process.env.KORLIX_GAS2_KEY,
+    speak:(payload,options)=>new OpenAI({apiKey:process.env.OPENAI_API_KEY,maxRetries:0})
+      .audio.speech.create(payload,options)})
+    .catch(e=>console.warn('Guide177 stopped', ['catalog','closed','storage','claim','limit','paused',
+      'suspended','agent_limit','outage','duplicate','ledger_unavailable'].includes(e?.code)?e.code:'check publication')),25000).unref();
+}
 const gas15Packs=registerHubPacks(app,{gas:gas2,requireUser:gas15User,profile:getOrCreateProfile,
   database:supabaseAdmin,getAppleConfig:()=>korlixAppleBuild130Config()});
 gasEvidence15.start();
