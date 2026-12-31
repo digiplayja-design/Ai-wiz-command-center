@@ -19,14 +19,14 @@ export function registerSeoAgent(app,{database,requireUser,aiAccess,scan,autoSta
   r.set('Cache-Control','no-store');
   try{
    let u;try{u=await requireUser(q);}catch{fail('Sign in to use SEO Agent.',401);}
-   if(!u?.id)fail('Sign in to use SEO Agent.',401);
+   if(!u?.id||u.is_anonymous)fail('Sign in to use SEO Agent.',401);
    if(!database)fail('SEO Agent is temporarily unavailable.',503);
    await fn(q,r,u);
   }catch(error){r.status(error instanceof SeoError?error.status:503).json({error:error instanceof SeoError?error.message:'SEO Agent could not finish this request. Please retry.'});}
  };
  const access=async(user,reserved=false)=>{
   const value=await aiAccess(user,{reserved});
-  if(!value?.allowed)fail(value?.reason||'SEO Agent requires Ultra Premium or Enterprise.',value?.status||403);
+  if(!value?.allowed)fail(value?.reason||'SEO Agent is unavailable for this account.',value?.status||403);
   return value;
  };
  const runner=createSeoRunner({database,call,aiAccess,scan,logger,...runnerOptions});

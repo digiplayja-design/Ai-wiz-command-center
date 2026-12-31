@@ -51,7 +51,7 @@ export function registerContactsCrm(
       } catch {
         fail("Sign in to use Contacts.", 401, "CONTACT_AUTH_REQUIRED");
       }
-      if (!user?.id)
+      if (!user?.id || user.is_anonymous)
         fail("Sign in to use Contacts.", 401, "CONTACT_AUTH_REQUIRED");
       if (!persistence)
         fail(
@@ -61,9 +61,9 @@ export function registerContactsCrm(
         );
       if (!(await persistence.enterprise(user.id)))
         fail(
-          "Contacts CRM is available with Enterprise.",
+          "An active account is required for Contacts CRM.",
           403,
-          "CONTACT_ENTERPRISE_REQUIRED",
+          "ACCOUNT_ACCESS_REQUIRED",
         );
       return await fn(req, res, user.id);
     } catch (e) {

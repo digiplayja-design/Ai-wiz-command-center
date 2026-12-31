@@ -4,8 +4,8 @@ const fail = (message, status, code) => {
   throw Object.assign(new FieldProofError(message, status), {code});
 };
 
-// Read the current server-owned plan. JWT metadata and caller-supplied tiers
-// cannot grant access, and a downgrade takes effect on the next operation.
+// The existing function name is retained for the voice and email adapters.
+// Every operation rechecks the actual owner profile, independent of plan.
 export async function requireFieldProofEnterprise(database, userId) {
   let profile;
   try {
@@ -14,16 +14,12 @@ export async function requireFieldProofEnterprise(database, userId) {
     if (result.error) throw result.error;
     profile = result.data;
   } catch {
-    fail('Your FieldProof plan access could not be checked. Please try again.',
+    fail('Your FieldProof account could not be checked. Please try again.',
       503, 'fieldproof_access_unavailable');
   }
-  if (!userId || profile?.id !== userId || profile.is_disabled === true) {
+  if (!userId || profile?.id !== userId || profile.is_disabled !== false) {
     fail('An active account is required to use FieldProof.',
       403, 'fieldproof_account_required');
-  }
-  if (String(profile.tier ?? '').trim().toLowerCase() !== 'enterprise') {
-    fail('FieldProof is available with Enterprise. Your saved records are retained.',
-      402, 'fieldproof_enterprise_required');
   }
   return profile;
 }

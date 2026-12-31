@@ -207,7 +207,7 @@ function harness({
       routes.find((r) => r.method === method && r.path === path),
   };
 }
-test("every CRM endpoint rejects anonymous and non-Enterprise callers", async () => {
+test("every CRM endpoint rejects anonymous and inactive callers", async () => {
   for (const options of [{ user: null }, { enterprise: false }]) {
     const h = harness(options);
     for (const r of h.routes) {

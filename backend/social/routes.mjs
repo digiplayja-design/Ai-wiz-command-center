@@ -1,5 +1,5 @@
 import {installWorkspace35} from './owner35/workspace.mjs';
-import {installSocial35} from './owner35/routes.mjs';
+import {installSocial35,installMemberReads35} from './owner35/routes.mjs';
 import {gate as ownerGate35} from '../video341/studio.mjs';
 // All social data access goes through a service-only, transactional RPC. Never
 // accept an actor ID, moderation role, or email address from a request body.
@@ -57,6 +57,7 @@ export function registerSocial(app, { database, requireUser, reportSocialAiReply
   const nativePush = createSocialNativePush({ database, authenticate, env, logger, sender: nativePushSender, autoStart });
   nativePush.register(app);
   installWorkspace35(app,{database,authenticate,authorize:ownerGate35,env});
+  const members35=installMemberReads35(app,{database,authenticate,requireUser,avatars:socialPhotos});
   const preview35=installSocial35(app,{database,authenticate,authorize:ownerGate35,avatars:socialPhotos,env,logger,autoStart});
   const route = async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -93,7 +94,10 @@ export function registerSocial(app, { database, requireUser, reportSocialAiReply
         return res.status(503).json({ error: 'This change could not be confirmed. Refresh before retrying.' });
       }
       if (result.data == null) return res.status(503).json({ error: 'KORLIX Social is temporarily unavailable.' });
-      if(req.method==='POST')preview35.changed(user.id,action,data);
+      if(req.method==='POST'){
+        preview35.changed(user.id,action,data);
+        members35.changed(user.id,action,data);
+      }
       res.json(await socialPhotos(database, await socialAttachments(database, result.data)));
     } catch {
       res.status(503).json({ error: 'KORLIX Social could not finish this request. Refresh before retrying.' });
@@ -101,5 +105,5 @@ export function registerSocial(app, { database, requireUser, reportSocialAiReply
   };
   app.get('/api/social/:action', route);
   app.post('/api/social/:action', route);
-  return { ...push, stop() { push.stop(); nativePush.stop(); preview35.stop(); } };
+  return { ...push, stop() { push.stop(); nativePush.stop(); preview35.stop(); members35.stop(); } };
 }

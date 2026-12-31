@@ -26,9 +26,9 @@ export async function prepareCrmVoiceDraft(store,user,body={}){
 export function crmVoiceSessionGuard({requireUser,database,store}){
  const persistence=store||(database?createContactStore(database):null);
  return async(req,res,next)=>{const mode=req.query?.crm;if(req.method!=='POST'||!(mode==='1'||Array.isArray(mode)&&mode.includes('1')))return next();res.set('Cache-Control','no-store');try{
-  let user;try{user=await requireUser(req);}catch{fail('Sign in to use CRM.',401);}if(!user?.id)fail('Sign in to use CRM.',401);
+  let user;try{user=await requireUser(req);}catch{fail('Sign in to use CRM.',401);}if(!user?.id||user.is_anonymous)fail('Sign in to use CRM.',401);
   if(mode!=='1'||['workforce','fieldproof','music','bookkeeping','inventory','scheduling','scheduling_tools'].some(k=>req.query?.[k]==='1'||Array.isArray(req.query?.[k])&&req.query[k].includes('1')))fail('Open one voice workspace at a time.');
-  if(!persistence)fail('CRM voice is temporarily unavailable.',503);if(!await persistence.enterprise(user.id))fail('Contacts CRM requires Enterprise.',403);
+  if(!persistence)fail('CRM voice is temporarily unavailable.',503);if(!await persistence.enterprise(user.id))fail('An active account is required for Contacts CRM.',403);
   req.korlixCrmVoice=Object.freeze({enabled:true});return next();
  }catch(e){res.status(e instanceof ContactError?e.status:503).json({error:e instanceof ContactError?e.message:'CRM voice is temporarily unavailable.',code:'CRM_VOICE_UNAVAILABLE'});}};
 }

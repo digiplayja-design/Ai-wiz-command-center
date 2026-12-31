@@ -3691,14 +3691,8 @@ app.post("/api/theme/set", async (req, res) => {
 
     const user = await requireUser(req);
     const profile = await getOrCreateProfile(user);
-    const tier = String(profile?.tier || "basic").toLowerCase();
-
-    if (tier !== "ultra" && tier !== "enterprise") {
-      return res.status(403).json({
-        error: "Color themes are available on Ultra Premium and Enterprise.",
-        upgradeRequired: true,
-        requiredTier: "ultra",
-      });
+    if (user.is_anonymous || profile?.id !== user.id || profile.is_disabled !== false) {
+      return res.status(403).json({error: "Sign in with an active account to use themes."});
     }
 
     const allowedThemes = new Set([
@@ -3825,7 +3819,7 @@ app.get("/api/health", (req, res) => {
     contactsCrm: {version:3,voice:true,directoryImport:{version:2,source:'korlix_directory',automatic:true,immediateOnEnable:true,intervalMinutes:60,batchLimit:100,enabledByDefault:false,worker:crmDirectorySync.health()},email:{version:1,followUpDates:true,draftReview:true,automaticFollowUps:true,enabledByDefault:false,providerConfigured:createFieldProofEmailProvider({environment:process.env,namespace:'crm'}).status().ready}},
     workforce: {version:3,voice:true,businessProfiles:true,industryTemplates:12,teamTypes:5,taskBoard:true,
       email:{version:1,workspaceRecipients:true,draftReview:true,automaticReminders:true,dailySummaries:true,enabledByDefault:false,providerConfigured:createFieldProofEmailProvider({environment:process.env,namespace:'workforce'}).status().ready}},
-    fieldProof: {version:3,requiredTier:'enterprise',model:CHAT_MODEL,reasoningEffort:CHAT_EFFORT,creditCost:FIELDPROOF_CREDIT_COST,maxPhotos:24,originalEvidence:true,voice:true,industryTemplates:14,readings:true,punchList:true,batchPhotos:true,
+    fieldProof: {version:3,requiredTier:'basic',model:CHAT_MODEL,reasoningEffort:CHAT_EFFORT,creditCost:FIELDPROOF_CREDIT_COST,maxPhotos:24,originalEvidence:true,voice:true,industryTemplates:14,readings:true,punchList:true,batchPhotos:true,
       email:{version:1,customerReports:true,followUps:true,supervisorSummaries:true,perAccountSettings:true,enabledByDefault:false,providerConfigured:createFieldProofEmailProvider({environment:process.env}).status().ready}},
     aiVisibility: {version: 1, model: CHAT_MODEL, reasoningEffort: CHAT_EFFORT, method: 'openai_web_samples_v1', sampleCount: 3, creditCost: VISIBILITY_CREDIT_COST},
   });
@@ -13070,7 +13064,7 @@ registerFieldProof(app, {database: supabaseAdmin, storageDatabase: bookkeepingSt
   aiAccess: async user => {
     if (!process.env.OPENAI_API_KEY) return {allowed:false,status:503,reason:'KORLIX photo review is temporarily unavailable.'};
     const profile = await getOrCreateProfile(user);
-    if (String(profile?.tier ?? '').trim().toLowerCase() !== 'enterprise') return {allowed:false,status:402,reason:'KORLIX photo review requires Enterprise.'};
+    if (!user?.id || user.is_anonymous || profile?.id !== user.id || profile.is_disabled !== false) return {allowed:false,status:403,reason:'An active account is required for photo review.'};
     const usageCounter = await getOrCreateUsageCounter(user.id);
     if (!profile || !usageCounter) throw new Error('FieldProof usage unavailable');
     const check = checkUsageAllowed({profile,usageCounter,creditsNeeded:FIELDPROOF_CREDIT_COST});
@@ -13130,10 +13124,10 @@ const podRegistration = registerPod(app,{database:podDatabase,requireUser,
   access:async user=>{
     if(!process.env.OPENAI_API_KEY||!podDatabase)return {allowed:false,status:503,reason:'The pod studio is temporarily unavailable.'};
     const entitlement=korlixLiveConvoBuild131EntitlementForUser(user);
-    const {data:profile,error}=await podDatabase.from('user_profiles').select('tier').eq('id',user.id).maybeSingle();
+    const {data:profile,error}=await podDatabase.from('user_profiles').select('id,tier,is_disabled').eq('id',user.id).maybeSingle();
     if(error)throw error;
-    const tier=String(profile?.tier||'basic').trim().toLowerCase();
-    if(!entitlement.unlimited&&!['ultra','enterprise'].includes(tier))return {allowed:false,status:403,reason:'The personal beta is available on Ultra Premium and Enterprise.'};
+    if(!user?.id||user.is_anonymous||profile?.id!==user.id||profile.is_disabled!==false)
+      return {allowed:false,status:403,reason:'An active account is required for the podcast studio.'};
     const base=korlixLiveConvoBuild131LimitsForEntitlement(profile,entitlement);
     const limits={...base,maxSessionSeconds:900,maxResponses:91}; // Up to 90 short turns; retain room for the final speech receipt.
     if(entitlement.unlimited)return {allowed:true,limits,unlimited:true,remainingSeconds:900};
@@ -13162,7 +13156,7 @@ registerSeoAgent(app, {database: supabaseAdmin, requireUser, autoStartScheduler:
     if (!process.env.OPENAI_API_KEY) return {allowed:false,status:503,reason:'KORLIX SEO analysis is temporarily unavailable.'};
     const profile = await getOrCreateProfile(user);
     const tier = String(profile?.tier || 'basic').trim().toLowerCase();
-    if (!['ultra', 'enterprise'].includes(tier)) return {allowed:false,status:403,reason:'SEO Agent audits and weekly monitoring require Ultra Premium or Enterprise.'};
+    if (!user?.id || user.is_anonymous || profile?.id !== user.id || profile.is_disabled !== false) return {allowed:false,status:403,reason:'An active account is required for SEO Agent.'};
     if (reserved) return {allowed:true};
     const usageCounter = await getOrCreateUsageCounter(user.id);
     if (!profile || !usageCounter) throw new Error('SEO usage unavailable');
@@ -13263,9 +13257,10 @@ registerDirectory(app, {database: supabaseAdmin, requireUser});
 const receptionistRegistration = registerReceptionist(app, {
   database:supabaseAdmin,requireUser,scheduling:schedulingRegistration,
   generate:process.env.OPENAI_API_KEY ? receptionistAI(new OpenAI({apiKey:process.env.OPENAI_API_KEY,maxRetries:0,timeout:120000})) : undefined,
-  voiceAccess:async user=>{
+  voiceAccess:async (user,privateSales=false)=>{
     const {data:profile,error}=await supabaseAdmin.from('user_profiles').select('id,tier,is_disabled').eq('id',user.id).maybeSingle();
-    if(error||!profile||profile.is_disabled||String(profile.tier).toLowerCase()!=='enterprise')return {allowed:false};
+    if(error||!user?.id||profile?.id!==user.id||profile.is_disabled!==false)return {allowed:false};
+    if(privateSales&&String(profile.tier).toLowerCase()!=='enterprise')return {allowed:false};
     const entitlement=korlixLiveConvoBuild131EntitlementForUser(user);
     const limits=korlixLiveConvoBuild131LimitsForEntitlement(profile,entitlement);
     const {data,error:usageError}=await supabaseAdmin.rpc('korlix_live_convo_get_usage',{
@@ -13408,13 +13403,12 @@ function createK135zGate5Wiring({ database, authenticateUser, loadAgentProfile }
     if (!database || typeof database.from !== "function") fail(503, "ZOOM_STORAGE_UNAVAILABLE");
     let response;
     try {
-      response = await database.from("user_profiles").select("id,tier")
+      response = await database.from("user_profiles").select("id,tier,is_disabled")
         .eq("id", principal.userId).maybeSingle();
     } catch (_) { fail(503, "ZOOM_STORAGE_UNAVAILABLE"); }
     if (!response || response.error) fail(503, "ZOOM_STORAGE_UNAVAILABLE");
     const row = response.data;
-    return !!row && row.id === principal.userId && typeof row.tier === "string" &&
-      row.tier.trim().toLowerCase() === "enterprise";
+    return !!row && row.id === principal.userId && row.is_disabled === false;
   }
   async function ownedActiveAgent(principal) {
     if (!database || typeof loadAgentProfile !== "function") fail(503, "ZOOM_STORAGE_UNAVAILABLE");
@@ -13429,7 +13423,7 @@ function createK135zGate5Wiring({ database, authenticateUser, loadAgentProfile }
     if (!req || typeof req !== "object" || typeof authenticateUser !== "function") fail(401, "KORLIX_AUTH_REQUIRED");
     let user;
     try { user = await authenticateUser(req); } catch (_) { fail(401, "KORLIX_AUTH_REQUIRED"); }
-    if (!user || typeof user.id !== "string") fail(401, "KORLIX_AUTH_REQUIRED");
+    if (!user || user.is_anonymous || typeof user.id !== "string") fail(401, "KORLIX_AUTH_REQUIRED");
     const principal = Object.freeze(identity({ tenantId: user.id, userId: user.id,
       agentId: requestAgent(req) }));
     checkAccount(req, principal);

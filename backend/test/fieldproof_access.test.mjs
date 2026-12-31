@@ -62,27 +62,29 @@ const gatedRoutes = [
   ['/api/live-convo/session?fieldproof=1', 'POST'],
 ];
 
-for (const tier of ['basic', 'pro', 'ultra', '', null, 'enterprise_trial']) {
-  test(`${tier || 'missing tier'} cannot access FieldProof or spoof Enterprise`, async t => {
+for (const tier of ['basic', 'pro', 'ultra', 'enterprise']) {
+  test(`${tier} can access its own FieldProof until account deactivation`, async t => {
     const f = await fixture(t); f.profile.tier = tier;
+    assert.equal((await f.request('/api/fieldproof')).status, 200);
+    f.calls = [];
+    f.profile.is_disabled = true;
     for (const [path, method] of gatedRoutes) {
       const response = await f.request(path, method);
       const data = await response.json();
-      assert.equal(response.status, 402, `${path}: ${JSON.stringify(data)}`);
-      assert.equal(data.code, 'fieldproof_enterprise_required');
-      assert.equal(data.requiredTier, 'enterprise'); assert.equal(data.upgradeRequired, true);
+      assert.equal(response.status, 403, `${path}: ${JSON.stringify(data)}`);
+      assert.equal(data.code, 'fieldproof_account_required');
       assert.equal(response.headers.get('cache-control'), 'no-store');
     }
     assert.equal(f.calls.length, 0, 'No private data, upload, export or AI handler ran');
     assert.equal(f.allowance, 0, 'No live-voice allowance was reserved');
   });
 }
-test('Enterprise access follows the current plan on every request', async t => {
+test('FieldProof rechecks account status on every request', async t => {
   const f = await fixture(t);
   assert.equal((await f.request('/api/fieldproof')).status, 200);
-  f.profile.tier = 'ultra';
-  assert.equal((await f.request('/api/fieldproof')).status, 402);
-  f.profile.tier = ' Enterprise ';
+  f.profile.is_disabled = true;
+  assert.equal((await f.request('/api/fieldproof')).status, 403);
+  f.profile.is_disabled = false;
   assert.equal((await f.request('/api/fieldproof')).status, 200);
   const voice = await f.request('/api/live-convo/session?fieldproof=1', 'POST');
   assert.equal(voice.status, 200); assert.deepEqual(await voice.json(), {enabled: true});

@@ -1,14 +1,24 @@
 import {EventEmitter} from 'node:events';
-import {batchAttachments,batchCards,check,createIndex,rpc,uuid} from './feed.mjs';
+import {batchAttachments,batchCards,check,createIndex,hash,rpc,uuid} from './feed.mjs';
 import {createQueue} from './queue.mjs';
 import {playback} from './media.mjs';
 
 // Installed only from a verified source snapshot, before the generic :action handler.
 // No event transports message content. Each wake-up triggers a newly authorized read.
-export function installSocial35(app,{database:db,authenticate,authorize,avatars,env,logger,autoStart=true}){
+export function installSocial35(app,options){
+ return installFeed(app,options,false);
+}
+
+// Member reads are registered on a different URL and never create an owner
+// queue. The caller cannot select a role, profile, owner session or database.
+export function installMemberReads35(app,{database,authenticate,requireUser,avatars}){
+ return installFeed(app,{database,authenticate,requireUser,avatars},true);
+}
+
+function installFeed(app,{database:db,authenticate,authorize,requireUser,avatars,env,logger,autoStart=true},member){
  const off={changed(){},stop(){}};
- if(env?.KORLIX_OWNER_SOCIAL35_ENABLED!=='1'||!db)return off;
- const queue=createQueue(db,{logger,kick:autoStart}),index=createIndex();
+ if(!db||(!member&&env?.KORLIX_OWNER_SOCIAL35_ENABLED!=='1'))return off;
+ const queue=member?null:createQueue(db,{logger,kick:autoStart}),index=createIndex();
  const notices=new EventEmitter(), running=new Map();
  const channel=(actor,data)=>uuid(data.group)?'g:'+data.group:uuid(data.peer)?'d:'+[actor,data.peer].sort().join(':'):null;
  function changed(actor,action,data){
@@ -28,6 +38,12 @@ export function installSocial35(app,{database:db,authenticate,authorize,avatars,
  async function access(req,res,q){
    const user=await authenticate(req,res);
    if(!user)return null;
+   if(member){
+     check(req.method==='GET'&&uuid(user.id)&&!user.is_anonymous&&!!user.email_confirmed_at,403);
+     check(!Object.keys(q).some(k=>!['peer','group','after','before','revision','cursor','delta',
+       'id','quality','member','feed','q','limit'].includes(k)||typeof q[k]!=='string'));
+     return {actor:user.id,session:hash(req.get('authorization')||'')};
+   }
    let a;
    try{a=await authorize(req.get('origin'),req.get('authorization'),req.get('x-korlix-device')||(req.method==='POST'?q.device:undefined))}
    catch{check(false,403,'Verify this browser in Security Center.')}
@@ -42,8 +58,11 @@ export function installSocial35(app,{database:db,authenticate,authorize,avatars,
    if(q.peer)check(uuid(incoming),403,'Confirm the Social profile to view this conversation.');
    if(res.destroyed||res.writableEnded)return;
    const controller=new AbortController(),{signal}=controller;
-   const ref=a.session+':'+key;
-   check(running.has(ref)||running.size<8,429,'Close another chat before continuing.');
+   const ref=a.actor+':'+a.session+':'+key;
+   if(!running.has(ref)){
+     const free=member?running.size<512&&[...running.keys()].filter(k=>k.startsWith(a.actor+':')).length<8:running.size<8;
+     check(free,429,'Close another chat before continuing.');
+   }
    running.get(ref)?.abort();running.set(ref,controller);
    const close=()=>controller.abort();
    res.once('close',close);
@@ -70,7 +89,12 @@ export function installSocial35(app,{database:db,authenticate,authorize,avatars,
      let since={...q,after:q.after||req.get('last-event-id')||0},first=true;
      do{
        dirty=false;
-       if(!first){
+       if(!first&&member){
+         // Re-authenticate without attempting to write an HTTP error after
+         // streaming begins. The visibility RPC is repeated on every page.
+         const u=await requireUser(req);
+         if(!u?.id||u.id!==a.actor||u.is_anonymous||!u.email_confirmed_at)return;
+       }else if(!first){
          const again=await authorize(req.get('origin'),req.get('authorization'),req.get('x-korlix-device'));
          if(again?.enabled!==true||again.actor!==a.actor||again.session!==a.session)return;
        }
@@ -101,23 +125,23 @@ export function installSocial35(app,{database:db,authenticate,authorize,avatars,
      const q=req.method==='GET'?req.query:req.body;
      check(q&&typeof q==='object'&&!Array.isArray(q)&&Buffer.byteLength(JSON.stringify(q))<=(op==='upload35'?705000:3500));
      const a=await access(req,res,q);if(!a)return;
-     if(op==='capabilities35')return res.json({version:35,wall:true,messages:true,discover:true,uploads:true,events:true,chunkSize:524288});
+     if(op==='capabilities35')return res.json({version:35,wall:true,messages:true,discover:true,uploads:!member,events:true,chunkSize:member?0:524288});
      if(op==='wall35')return res.json(await decorate(await index.wall(db,a.actor,q)));
      if(op==='messages35')return res.json(await decorate(await index.messages(db,a.actor,q)));
      if(op==='events35')return await stream(req,res,q,a);
      if(op==='discover35')return res.json(await avatars(db,await batchCards(db,a.actor,q)));
      if(op==='playback35'){
        if(q.draft!==undefined){
-         check(q.draft==='true');
+         check(!member&&q.draft==='true');
          return res.json(await queue.preview(a,q));
        }
        return res.json(await playback(db,a.actor,q));
      }
-     if(op==='upload35')return res.json(await queue.upload(a,q));
+     if(!member&&op==='upload35')return res.json(await queue.upload(a,q));
    }catch(e){return fail(res,e)}
  }}
- for(const name of ['capabilities35','wall35','messages35','events35','discover35','playback35'])app.get('/api/social/'+name,route(name));
- app.post('/api/social/upload35',route('upload35'));
- if(autoStart)queue.start();
- return {changed,stop(){queue.stop();for(const c of running.values())c.abort();running.clear();notices.removeAllListeners()}}
+ for(const name of ['capabilities35','wall35','messages35','events35','discover35','playback35'])app.get((member?'/api/social/member35/':'/api/social/')+name,route(name));
+ if(!member)app.post('/api/social/upload35',route('upload35'));
+ if(autoStart)queue?.start();
+ return {changed,stop(){queue?.stop();for(const c of running.values())c.abort();running.clear();notices.removeAllListeners()}}
 }

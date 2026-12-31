@@ -50,12 +50,12 @@ export function createContactStore(db) {
       const r = checked(
         await db
           .from("user_profiles")
-          .select("id,tier")
+          .select("id,is_disabled")
           .eq("id", u)
           .maybeSingle(),
       );
       return (
-        r.data?.id === u && r.data?.tier?.trim().toLowerCase() === "enterprise"
+        !!u && r.data?.id === u && r.data.is_disabled === false
       );
     },
     async list(u, input) {

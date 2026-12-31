@@ -59,9 +59,14 @@ const request = (path, method = 'GET', body, auth = 'signed-in') => fetch(base +
   ...(body === undefined ? {} : { body: JSON.stringify(body) }),
 });
 
-for (const tier of ['basic', 'pro', 'ultra', '', null]) {
-  test(`${tier || 'missing'} cannot use business tools or forge Enterprise access`, async () => {
+for (const tier of ['basic', 'pro', 'ultra', 'enterprise']) {
+  test(`${tier} can use its own business tools only while active`, async () => {
     profile.tier = tier;
+    for (const path of ['/api/inventory', '/api/bookkeeping/businesses']) {
+      assert.equal((await request(path)).status, 200);
+    }
+    calls = [];
+    profile.is_disabled = true;
     const routes = [
       ['/api/inventory'], ['/api/inventory/search'], ['/api/inventory/export'],
       ['/api/inventory/changes', 'POST'], ['/api/inventory/vision', 'POST'],
@@ -78,8 +83,8 @@ for (const tier of ['basic', 'pro', 'ultra', '', null]) {
     for (const [path, method = 'GET'] of routes) {
       const res = await request(path, method, method === 'GET' ? undefined : { tier: 'enterprise' });
       const data = await res.json();
-      assert.equal(res.status, 402, `${path}: ${JSON.stringify(data)}`);
-      assert.equal(data.requiredTier, 'enterprise'); assert.equal(data.upgradeRequired, true);
+      assert.equal(res.status, 403, `${path}: ${JSON.stringify(data)}`);
+      assert.equal(data.code, 'ACCOUNT_ACCESS_REQUIRED');
       assert.equal(res.headers.get('cache-control'), 'no-store');
     }
     assert.equal(calls.length, 0, 'No data, upload or AI handler ran');
@@ -93,11 +98,11 @@ test('Enterprise reaches the existing Inventory and Bookkeeping routes', async (
     'korlix_inventory_v1', 'korlix_inventory_v1', 'korlix_bookkeeping_v1',
   ]);
 });
-test('an upgrade or downgrade takes effect on the next request', async () => {
+test('account deactivation and restoration apply on the next request', async () => {
   assert.equal((await request('/api/inventory')).status, 200);
-  profile.tier = 'ultra';
-  assert.equal((await request('/api/inventory')).status, 402);
-  profile.tier = ' Enterprise ';
+  profile.is_disabled = true;
+  assert.equal((await request('/api/inventory')).status, 403);
+  profile.is_disabled = false;
   assert.equal((await request('/api/inventory')).status, 200);
   assert.equal(queries, 3);
 });
@@ -123,10 +128,10 @@ test('free scheduling, Receipt Wiz and personal Tax Prep stay available', async 
   }
   assert.equal(queries, 0);
 });
-test('linking business books requires Enterprise; personal organizers do not', async () => {
-  profile.tier = 'ultra';
+test('linking business books requires an active business profile', async () => {
+  profile.is_disabled = true;
   for (const path of ['/api/bookkeeping/tax-prep', `/api/bookkeeping/tax-prep/${business}/books`]) {
-    assert.equal((await request(path, 'POST', { business_ids: [business] })).status, 402);
+    assert.equal((await request(path, 'POST', { business_ids: [business] })).status, 403);
   }
   assert.equal(calls.length, 0);
   assert.equal((await request('/api/bookkeeping/tax-prep', 'POST', {

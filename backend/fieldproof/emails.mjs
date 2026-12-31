@@ -352,7 +352,7 @@ export function createFieldProofEmails({database, storageDatabase = database, re
   };
   const route = fn => async (q, r) => {
     r.set('Cache-Control', 'no-store');
-    try { const user = await requireUser(q); if (!user?.id || !UUID.test(user.id)) fail('Sign in to use FieldProof email.', 401, 'fieldproof_email_sign_in'); await timeout(requireFieldProofEnterprise(database, user.id)); await fn(q, r, user.id); }
+    try { const user = await requireUser(q); if (!user?.id || user.is_anonymous || !UUID.test(user.id)) fail('Sign in to use FieldProof email.', 401, 'fieldproof_email_sign_in'); await timeout(requireFieldProofEnterprise(database, user.id)); await fn(q, r, user.id); }
     catch (error) { const status = error instanceof FieldProofError ? error.status : error.statusCode === 401 ? 401 : 503; r.status(status).json({error: error instanceof FieldProofError ? error.message : status === 401 ? 'Sign in again to use FieldProof.' : 'FieldProof could not finish this email request. Refresh before retrying.', code: safeCode(error.code), ...fieldProofAccessDetails(error)}); }
   };
   const register = app => {

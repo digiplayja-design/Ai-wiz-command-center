@@ -28,7 +28,7 @@ export function fieldProofVoiceSessionGuard({requireUser,database}){
   if(req.method!=='POST'||!(mode==='1'||Array.isArray(mode)&&mode.includes('1')))return next();
   res.set('Cache-Control','no-store');
   try{
-   let user;try{user=await requireUser(req);}catch{fail('Sign in to use FieldProof.',401);}if(!user?.id)fail('Sign in to use FieldProof.',401);
+   let user;try{user=await requireUser(req);}catch{fail('Sign in to use FieldProof.',401);}if(!user?.id||user.is_anonymous)fail('Sign in to use FieldProof.',401);
    if(mode!=='1'||['workforce','music','bookkeeping','inventory','scheduling','scheduling_tools'].some(k=>req.query?.[k]==='1'||Array.isArray(req.query?.[k])&&req.query[k].includes('1')))fail('Open one voice workspace at a time.');
    await requireFieldProofEnterprise(database,user.id);
    req.korlixFieldProofVoice=Object.freeze({enabled:true});return next();

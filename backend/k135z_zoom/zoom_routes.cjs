@@ -660,8 +660,8 @@ function createK135zZoomHandlers(
     if (enterprise !== true) {
       throw new K135zZoomError(
         403,
-        "KORLIX_ENTERPRISE_REQUIRED",
-        "Nova Meeting Copilot requires an Enterprise account.",
+        "KORLIX_ACTIVE_ACCOUNT_REQUIRED",
+        "Meeting Copilot requires an active account.",
       );
     }
 

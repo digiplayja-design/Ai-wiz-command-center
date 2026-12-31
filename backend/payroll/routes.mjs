@@ -11,9 +11,9 @@ export function registerPayroll(app, { database, requireUser, environment = proc
     const result = await database.rpc('korlix_payroll_v1', { p_actor: actor, p_action: action, p_account: account, p_data: data });
     if (result.error) {
       const e = result.error, statuses = { P0402: 402, '42501': 403, P0002: 404, '40001': 409, '54000': 429, P0001: 400, '23514': 400, '23502': 400, '22P02': 400 };
-      fail(e.code === '42501' ? 'Payroll is available only to active Enterprise business owners.' :
+      fail(e.code === '42501' ? 'An active business owner account is required to use Payroll.' :
         ['P0402','P0001','P0002','40001','54000'].includes(e.code) ? e.message : 'Payroll storage could not complete this request.',
-        statuses[e.code] || 503, e.code === 'P0402' ? 'PAYROLL_ADDON_REQUIRED' : e.code === '42501' ? 'PAYROLL_ENTERPRISE_REQUIRED' : 'PAYROLL_STORAGE_ERROR');
+        statuses[e.code] || 503, e.code === 'P0402' ? 'PAYROLL_ADDON_REQUIRED' : e.code === '42501' ? 'PAYROLL_OWNER_REQUIRED' : 'PAYROLL_STORAGE_ERROR');
     }
     if (!result.data) fail('Payroll storage is unavailable.', 503);
     return result.data;
@@ -25,7 +25,7 @@ export function registerPayroll(app, { database, requireUser, environment = proc
       let user; try { user = await requireUser(req); } catch { /* handle below */ }
       if (!user?.id || user.is_anonymous || !user.email || !user.email_confirmed_at)
         fail('Sign in with a verified business account to use Payroll.', 401, 'PAYROLL_AUTH_REQUIRED');
-      // Every HTTP route and every database command rechecks the authoritative tier.
+      // Every HTTP route and every database command rechecks the active account and ownership.
       await call(user.id, 'list');
       if (req.method !== 'GET' && (!req.body || Array.isArray(req.body) || JSON.stringify(req.body).length > 4096)) fail('Invalid payroll request.');
       await fn(req, res, user);

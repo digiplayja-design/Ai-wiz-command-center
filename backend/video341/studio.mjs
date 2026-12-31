@@ -5,6 +5,15 @@ const MiB=1048576, path='/api/studio341';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const kinds=['turbo','cinema','repair','repair4k','hdr'];
 const origins=new Set(['https://www.korlixdeveloper.com','https://korlixdeveloper.com']);
+// Match the embedded owner workspace used by Live Convo and GAS. This
+// permits its transport only. The signed-in user, verified device and
+// active owner session are checked for every Studio and Social request.
+const embeddedOwner = 'http://127.0.0.1:46127';
+function acceptsOrigin(origin) {
+  return origins.has(origin) || (
+    origin === embeddedOwner && process.env.KORLIX_GAS2_MOBILE_OWNER_ORIGIN === embeddedOwner
+  );
+}
 const env=name=>String(process.env[name]||'').trim();
 class Refusal extends Error {}
 function check(test,m='input'){if(!test)throw new Refusal(m)}
@@ -75,7 +84,7 @@ async function rpc(name,body,token){
  check(r.ok,token?'access':'service');return r.json()
 }
 export async function gate(origin,bearer,device){
- check(typeof device==='string'&&typeof bearer==='string'&&origins.has(origin)&&/^Bearer [\w.-]{20,9000}$/.test(bearer)&&/^[0-9a-f]{64}$/.test(device),'access');
+ check(typeof device==='string'&&typeof bearer==='string'&&acceptsOrigin(origin)&&/^Bearer [\w.-]{20,9000}$/.test(bearer)&&/^[0-9a-f]{64}$/.test(device),'access');
  const a=await rpc('gate',{device341:device},bearer);
  check(uuid.test(a?.actor)&&uuid.test(a?.session),'access');
  return {enabled:a.enabled===true,actor:a.actor,session:a.session,device}

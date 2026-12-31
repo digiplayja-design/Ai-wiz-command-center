@@ -20,14 +20,14 @@ export function registerReceptionist(app,{database,requireUser,scheduling,genera
     if(store)return store.command(user?.id,admin(user),action,id,p);
     if(!database)fail('Receptionist storage is temporarily unavailable.',503);
     const {data,error}=await database.rpc('korlix_receptionist_command',{p_actor:user?.id||null,p_admin:admin(user),p_action:action,p_id:id,p});
-    if(error){const match=/REC(\d{3}): (.+)/.exec(error.message||'');if(match)fail(match[2],Number(match[1]),Number(match[1])===402?'RECEPTIONIST_ENTERPRISE_REQUIRED':undefined);
+    if(error){const match=/REC(\d{3}): (.+)/.exec(error.message||'');if(match){if(Number(match[1])===402)fail('An active business account is required for AI Receptionist.',403,'RECEPTIONIST_ACCOUNT_REQUIRED');fail(match[2],Number(match[1]));}
       if(['23505','40001'].includes(error.code))fail('This request changed or is already being handled. Refresh and try again.',409);
       if(['P0001','P0002','42501','54000'].includes(error.code))fail('That appointment is no longer available. Please check the booking details again.',409);
       fail('Receptionist storage could not complete this request. Please retry.',503);}
     return data;
   }
   const booking=receptionistBooking({database,scheduling,command,now});
-  const errorResponse=(r,e)=>r.status(e instanceof ReceptionistError?e.status:503).json({error:safeError(e),code:e.code||'RECEPTIONIST_UNAVAILABLE',...(e.status===402?{requiredTier:'enterprise',upgradeRequired:true}:{})});
+  const errorResponse=(r,e)=>r.status(e instanceof ReceptionistError?e.status:503).json({error:safeError(e),code:e.code||'RECEPTIONIST_UNAVAILABLE'});
   const owner=fn=>async(q,r)=>{
     r.set('Cache-Control','no-store');
     try{let user;try{user=await requireUser(q);}catch{fail('Sign in to manage your receptionist.',401);}
@@ -39,7 +39,7 @@ export function registerReceptionist(app,{database,requireUser,scheduling,genera
     const {data,error}=await database.from('korlix_directory_businesses').select('id,owner_id,published,state').eq('id',business).maybeSingle();
     if(error||!data)fail('Business not found.',404);return data;
   }
-  app.get('/api/receptionist/health',(_q,r)=>r.json({version:1,requiredTier:'enterprise',model:CHAT_MODEL,effort:'max',aiReady:!!generate,phoneAuthenticationReady:provider.ready,phoneConnectionReady:provider.connectionReady,bookingReady:!!scheduling,recordings:false,preview:true}));
+  app.get('/api/receptionist/health',(_q,r)=>r.json({version:1,requiredTier:'basic',model:CHAT_MODEL,effort:'max',aiReady:!!generate,phoneAuthenticationReady:provider.ready,phoneConnectionReady:provider.connectionReady,bookingReady:!!scheduling,recordings:false,preview:true}));
   app.get(prefix,owner(async(q,r,u,id)=>{
     const data=await command(u,'get',id);
     r.json({...data,events:await passport.events(u.id),voices:VOICES,aiReady:!!generate,
@@ -168,8 +168,10 @@ export function registerReceptionist(app,{database,requireUser,scheduling,genera
       else errorResponse(r,e);
     }finally{clearInterval(heartbeat);}
   });
-  if(environment.KORLIX_RICI_PHONE_ID) registerRiciSales(app,{database,environment,voiceAccess,now,command,rate});
-  else registerPrivateTrial(app,{database,environment,voiceAccess,now});
+  // The dedicated sales line and trial keep their separate eligibility checks.
+  const salesAccess=voiceAccess?user=>voiceAccess(user,true):undefined;
+  if(environment.KORLIX_RICI_PHONE_ID) registerRiciSales(app,{database,environment,voiceAccess:salesAccess,now,command,rate});
+  else registerPrivateTrial(app,{database,environment,voiceAccess:salesAccess,now});
   async function cleanup(){try{await command(null,'cleanup');}catch{console.warn('[Receptionist] Usage reconciliation will retry.');}}
   const timer=autoStart?setInterval(cleanup,60000):null;timer?.unref();
   return {stop:()=>{clearInterval(timer);iphone.stop();},cleanup,turn};
